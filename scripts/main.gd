@@ -52,8 +52,11 @@ var year := 1836
 var game_speed := 0
 var day_progress := 0.0
 var player_country_index := 0
-var selected_population_group := -1
+var selected_population_category := -1
 var displayed_population_groups: Array = []
+var displayed_population_categories: Array[String] = []
+var ledger_sort_column := 5
+var ledger_sort_ascending := false
 
 var date_label: Label
 var speed_status_label: Label
@@ -220,7 +223,7 @@ func _build_interface() -> void:
 
 	population_list = ItemList.new()
 	population_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	population_list.item_selected.connect(_on_population_group_selected)
+	population_list.item_selected.connect(_on_population_category_selected)
 	population_page.add_child(population_list)
 
 	population_details = Label.new()
@@ -309,7 +312,9 @@ func _build_population_ledger(ui: Control) -> void:
 	for column in range(column_titles.size()):
 		population_ledger_tree.set_column_title(column, column_titles[column])
 		population_ledger_tree.set_column_custom_minimum_width(column, column_widths[column])
+	population_ledger_tree.column_title_clicked.connect(_on_population_ledger_column_clicked)
 	ledger_stack.add_child(population_ledger_tree)
+	_update_ledger_column_titles()
 	population_ledger.hide()
 
 
@@ -623,59 +628,104 @@ func _refresh_population_panel() -> void:
 		population_summary_label.text = "Select a province to inspect its population."
 		population_list.clear()
 		population_details.text = ""
-		selected_population_group = -1
+		displayed_population_categories.clear()
+		selected_population_category = -1
 		_refresh_population_ledger()
 		return
 
 	var cell: Dictionary = cells[_cell_index(selected_cell.x, selected_cell.y)]
 	displayed_population_groups = cell["population_groups"]
+	displayed_population_categories.clear()
 	population_province_label.text = "%s - %s" % [
 		cell["name"],
 		countries[cell["country"]]["name"]
 	]
-	population_summary_label.text = "%s people in %d population groups" % [
+	population_summary_label.text = "%s residents across %d occupational categories" % [
 		_format_population(cell["population"]),
-		displayed_population_groups.size()
+		POPULATION_PROFESSIONS.size()
 	]
 
-	population_list.clear()
+	var population_by_profession := {}
+	for profession in POPULATION_PROFESSIONS:
+		displayed_population_categories.append(profession)
+		population_by_profession[profession] = 0
 	for group in displayed_population_groups:
+		population_by_profession[group["profession"]] += group["size"]
+
+	population_list.clear()
+	for profession in displayed_population_categories:
 		population_list.add_item("%s  |  %s" % [
-			group["profession"],
-			_format_population(group["size"])
+			profession,
+			_format_population(population_by_profession[profession])
 		])
 
 	if displayed_population_groups.is_empty():
 		population_details.text = "No population groups."
-		selected_population_group = -1
+		selected_population_category = -1
 		return
 
-	selected_population_group = clampi(selected_population_group, 0, displayed_population_groups.size() - 1)
-	population_list.select(selected_population_group)
-	_on_population_group_selected(selected_population_group)
+	selected_population_category = clampi(
+		selected_population_category,
+		0,
+		displayed_population_categories.size() - 1
+	)
+	population_list.select(selected_population_category)
+	_on_population_category_selected(selected_population_category)
 	_refresh_population_ledger()
 
 
-func _on_population_group_selected(index: int) -> void:
-	if index < 0 or index >= displayed_population_groups.size():
+func _on_population_category_selected(index: int) -> void:
+	if index < 0 or index >= displayed_population_categories.size():
 		return
 
-	selected_population_group = index
-	var group: Dictionary = displayed_population_groups[index]
-	population_details.text = "%s - %s stratum\nCulture: %s\nReligion: %s\nIdeology: %s\nPopulation: %s\nLiteracy: %.1f%%\nMilitancy: %.1f / 10" % [
-		group["profession"],
-		group["stratum"],
-		group["culture"],
-		group["religion"],
-		group["ideology"],
-		_format_population(group["size"]),
-		group["literacy"],
-		group["militancy"]
+	selected_population_category = index
+	var profession: String = displayed_population_categories[index]
+	var category_groups: Array[Dictionary] = []
+	var total_population := 0
+	var literacy_total := 0.0
+	var militancy_total := 0.0
+	for group in displayed_population_groups:
+		if group["profession"] != profession:
+			continue
+		category_groups.append(group)
+		total_population += group["size"]
+		literacy_total += group["literacy"] * group["size"]
+		militancy_total += group["militancy"] * group["size"]
+
+	var average_literacy := literacy_total / total_population
+	var average_militancy := militancy_total / total_population
+	population_details.text = "%s - %s stratum\nPopulation: %s (%d entries)\nCultures: %s\nReligions: %s\nAvg. literacy: %.1f%%\nAvg. militancy: %.1f / 10" % [
+		profession,
+		category_groups[0]["stratum"],
+		_format_population(total_population),
+		category_groups.size(),
+		_format_category_distribution(category_groups, "culture"),
+		_format_category_distribution(category_groups, "religion"),
+		average_literacy,
+		average_militancy
 	]
+
+
+func _format_category_distribution(groups: Array[Dictionary], category: String) -> String:
+	var population_by_category := {}
+	for group in groups:
+		var name: String = group[category]
+		population_by_category[name] = population_by_category.get(name, 0) + group["size"]
+
+	var names: Array[String] = []
+	for name in population_by_category:
+		names.append(name)
+	names.sort()
+
+	var totals := PackedStringArray()
+	for name in names:
+		totals.append("%s (%s)" % [name, _format_population(population_by_category[name])])
+	return ", ".join(totals)
 
 
 func _refresh_population_ledger() -> void:
 	population_ledger_tree.clear()
+	_update_ledger_column_titles()
 	if selected_cell.x < 0:
 		population_ledger_title.text = "Population Ledger"
 		population_ledger_summary.text = "Select a province to view its population groups."
@@ -687,7 +737,12 @@ func _refresh_population_ledger() -> void:
 	var cultures := {}
 	var religions := {}
 	var professions := {}
+	var sorted_groups: Array[Dictionary] = []
 	for group in cell["population_groups"]:
+		sorted_groups.append(group)
+	sorted_groups.sort_custom(_compare_population_groups)
+
+	for group in sorted_groups:
 		cultures[group["culture"]] = true
 		religions[group["religion"]] = true
 		professions[group["profession"]] = true
@@ -709,6 +764,66 @@ func _refresh_population_ledger() -> void:
 		religions.size(),
 		_format_population(cell["population"])
 	]
+
+
+func _update_ledger_column_titles() -> void:
+	var titles := [
+		"Profession", "Stratum", "Culture", "Religion", "Ideology",
+		"Population", "Literacy", "Militancy"
+	]
+	for column in range(titles.size()):
+		var title: String = titles[column]
+		if column == ledger_sort_column:
+			title += " ^" if ledger_sort_ascending else " v"
+		population_ledger_tree.set_column_title(column, title)
+
+
+func _on_population_ledger_column_clicked(column: int, mouse_button_index: int) -> void:
+	if mouse_button_index != MOUSE_BUTTON_LEFT:
+		return
+	if column == ledger_sort_column:
+		ledger_sort_ascending = not ledger_sort_ascending
+	else:
+		ledger_sort_column = column
+		ledger_sort_ascending = true
+	_refresh_population_ledger()
+
+
+func _compare_population_groups(left: Dictionary, right: Dictionary) -> bool:
+	var comparison := 0
+	match ledger_sort_column:
+		0:
+			comparison = str(left["profession"]).nocasecmp_to(str(right["profession"]))
+		1:
+			comparison = str(left["stratum"]).nocasecmp_to(str(right["stratum"]))
+		2:
+			comparison = str(left["culture"]).nocasecmp_to(str(right["culture"]))
+		3:
+			comparison = str(left["religion"]).nocasecmp_to(str(right["religion"]))
+		4:
+			comparison = str(left["ideology"]).nocasecmp_to(str(right["ideology"]))
+		5:
+			comparison = _compare_numbers(left["size"], right["size"])
+		6:
+			comparison = _compare_numbers(left["literacy"], right["literacy"])
+		7:
+			comparison = _compare_numbers(left["militancy"], right["militancy"])
+
+	if comparison == 0:
+		comparison = str(left["profession"]).nocasecmp_to(str(right["profession"]))
+		if comparison == 0:
+			comparison = str(left["culture"]).nocasecmp_to(str(right["culture"]))
+		if comparison == 0:
+			comparison = str(left["religion"]).nocasecmp_to(str(right["religion"]))
+	return comparison < 0 if ledger_sort_ascending else comparison > 0
+
+
+func _compare_numbers(left: float, right: float) -> int:
+	if left < right:
+		return -1
+	if left > right:
+		return 1
+	return 0
 
 
 func _refresh_civilization_panel() -> void:
