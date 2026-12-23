@@ -39,7 +39,7 @@ var speed_status_label: Label
 var seed_label: Label
 var province_title: Label
 var province_details: Label
-var country_details: Label
+var country_details: RichTextLabel
 var pause_button: Button
 var speed_buttons: Array[Button] = []
 var speed_button_group: ButtonGroup
@@ -67,6 +67,7 @@ func _build_interface() -> void:
 	var ui := Control.new()
 	ui.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	ui.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	ui.theme = _create_ui_theme()
 	layer.add_child(ui)
 
 	var header := PanelContainer.new()
@@ -81,6 +82,7 @@ func _build_interface() -> void:
 	var title := Label.new()
 	title.text = "NEW WORLD"
 	title.add_theme_font_size_override("font_size", 26)
+	title.add_theme_color_override("font_color", Color("#e6d4ad"))
 	header_row.add_child(title)
 
 	var subtitle := Label.new()
@@ -126,7 +128,7 @@ func _build_interface() -> void:
 	var map_heading := Label.new()
 	map_heading.position = Vector2(MAP_ORIGIN.x, 100)
 	map_heading.text = "POLITICAL MAP"
-	map_heading.add_theme_color_override("font_color", Color("#b4c1ca"))
+	map_heading.add_theme_color_override("font_color", Color("#c6a664"))
 	ui.add_child(map_heading)
 
 	var sidebar := PanelContainer.new()
@@ -141,6 +143,7 @@ func _build_interface() -> void:
 	var world_heading := Label.new()
 	world_heading.text = "WORLD"
 	world_heading.add_theme_font_size_override("font_size", 18)
+	world_heading.add_theme_color_override("font_color", Color("#d2b778"))
 	sidebar_stack.add_child(world_heading)
 
 	seed_label = Label.new()
@@ -157,11 +160,12 @@ func _build_interface() -> void:
 
 	var province_heading := Label.new()
 	province_heading.text = "SELECTED PROVINCE"
-	province_heading.add_theme_color_override("font_color", Color("#b4c1ca"))
+	province_heading.add_theme_color_override("font_color", Color("#c6a664"))
 	sidebar_stack.add_child(province_heading)
 
 	province_title = Label.new()
 	province_title.add_theme_font_size_override("font_size", 20)
+	province_title.add_theme_color_override("font_color", Color("#f0dfbb"))
 	sidebar_stack.add_child(province_title)
 
 	province_details = Label.new()
@@ -174,12 +178,13 @@ func _build_interface() -> void:
 
 	var countries_heading := Label.new()
 	countries_heading.text = "NATIONS"
-	countries_heading.add_theme_color_override("font_color", Color("#b4c1ca"))
+	countries_heading.add_theme_color_override("font_color", Color("#c6a664"))
 	sidebar_stack.add_child(countries_heading)
 
-	country_details = Label.new()
-	country_details.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	country_details.add_theme_color_override("font_color", Color("#aab8c2"))
+	country_details = RichTextLabel.new()
+	country_details.fit_content = true
+	country_details.scroll_active = false
+	country_details.add_theme_color_override("default_color", Color("#c9c0ad"))
 	sidebar_stack.add_child(country_details)
 
 	var hint := Label.new()
@@ -283,6 +288,14 @@ func _generate_world() -> void:
 
 
 func _draw() -> void:
+	draw_rect(get_viewport_rect(), Color("#101d27"))
+	var map_frame := Rect2(
+		MAP_ORIGIN - Vector2(5, 5),
+		Vector2(MAP_WIDTH * CELL_SIZE + 10, MAP_HEIGHT * CELL_SIZE + 10)
+	)
+	draw_rect(map_frame, Color("#253844"))
+	draw_rect(map_frame, Color("#9a7a43"), false, 2.0)
+
 	for y in range(MAP_HEIGHT):
 		for x in range(MAP_WIDTH):
 			var cell: Dictionary = cells[_cell_index(x, y)]
@@ -291,7 +304,7 @@ func _draw() -> void:
 				Vector2(CELL_SIZE - 1, CELL_SIZE - 1)
 			)
 			if not cell["land"]:
-				draw_rect(rect, Color("#294756"))
+				draw_rect(rect, Color("#29434d"))
 				continue
 
 			var color: Color = countries[cell["country"]]["color"]
@@ -304,19 +317,20 @@ func _draw() -> void:
 
 			var cell_position := Vector2i(x, y)
 			if cell_position == selected_cell:
-				draw_rect(rect, Color("#fff1a8"), false, 3.0)
+				draw_rect(rect, Color("#f2d28c"), false, 3.0)
 			else:
 				_draw_province_edges(x, y, rect)
 
 	for country in countries:
 		var capital: Vector2i = country["capital"]
 		var center := MAP_ORIGIN + Vector2(capital.x * CELL_SIZE, capital.y * CELL_SIZE)
-		draw_circle(center + Vector2(CELL_SIZE / 2.0, CELL_SIZE / 2.0), 5.0, Color("#f8e7ae"))
+		draw_circle(center + Vector2(CELL_SIZE / 2.0, CELL_SIZE / 2.0), 6.0, Color("#202b2d"))
+		draw_circle(center + Vector2(CELL_SIZE / 2.0, CELL_SIZE / 2.0), 3.0, Color("#f0d18a"))
 
 
 func _draw_province_edges(x: int, y: int, rect: Rect2) -> void:
 	var cell: Dictionary = cells[_cell_index(x, y)]
-	var edge_color := Color("#172a34")
+	var edge_color := Color("#20333a")
 	var neighbors := [
 		[Vector2i(x, y - 1), Vector2(rect.position.x, rect.position.y), Vector2(rect.end.x, rect.position.y)],
 		[Vector2i(x + 1, y), Vector2(rect.end.x, rect.position.y), Vector2(rect.end.x, rect.end.y)],
@@ -420,10 +434,13 @@ func _update_interface() -> void:
 	date_label.text = "%s %d, %d" % [_month_name(month), day, year]
 	seed_label.text = "World seed: %d" % world_seed
 
-	var nation_lines := PackedStringArray()
+	country_details.clear()
 	for country in countries:
-		nation_lines.append("%s  |  %d provinces" % [country["name"], country["provinces"]])
-	country_details.text = "\n".join(nation_lines)
+		country_details.push_color(country["color"])
+		country_details.add_text("● ")
+		country_details.pop()
+		country_details.add_text("%s  |  %d provinces" % [country["name"], country["provinces"]])
+		country_details.newline()
 
 	if selected_cell.x < 0:
 		province_title.text = "No province selected"
@@ -472,3 +489,56 @@ func _format_population(value: int) -> String:
 			formatted += ","
 		formatted += digits[index]
 	return formatted
+
+
+func _create_ui_theme() -> Theme:
+	var theme := Theme.new()
+	theme.default_font_size = 15
+	theme.set_color("font_color", "Label", Color("#dfd5c1"))
+	theme.set_color("font_color", "Button", Color("#e5d7ba"))
+	theme.set_color("font_hover_color", "Button", Color("#fff0cf"))
+	theme.set_color("font_pressed_color", "Button", Color("#f5e1b4"))
+	theme.set_color("font_disabled_color", "Button", Color("#827d72"))
+	theme.set_stylebox("panel", "PanelContainer", _make_ui_style(
+		Color("#1b2c37"), Color("#927644"), 1, 7, 13
+	))
+	theme.set_stylebox("normal", "Button", _make_ui_style(
+		Color("#293d48"), Color("#806b49"), 1, 4, 8
+	))
+	theme.set_stylebox("hover", "Button", _make_ui_style(
+		Color("#3b4c4e"), Color("#c3a05f"), 1, 4, 8
+	))
+	theme.set_stylebox("pressed", "Button", _make_ui_style(
+		Color("#665536"), Color("#d0b170"), 1, 4, 8
+	))
+	theme.set_stylebox("disabled", "Button", _make_ui_style(
+		Color("#26343a"), Color("#5b574c"), 1, 4, 8
+	))
+	theme.set_stylebox("focus", "Button", _make_ui_style(
+		Color(0, 0, 0, 0), Color("#d0b170"), 1, 4, 8
+	))
+	var separator := StyleBoxLine.new()
+	separator.color = Color("#685a43")
+	separator.grow_begin = 4.0
+	separator.grow_end = 4.0
+	theme.set_stylebox("separator", "HSeparator", separator)
+	return theme
+
+
+func _make_ui_style(
+	background: Color,
+	border: Color,
+	border_width: int,
+	corner_radius: int,
+	padding: int
+) -> StyleBoxFlat:
+	var style := StyleBoxFlat.new()
+	style.bg_color = background
+	style.border_color = border
+	style.set_border_width_all(border_width)
+	style.set_corner_radius_all(corner_radius)
+	style.content_margin_left = padding
+	style.content_margin_right = padding
+	style.content_margin_top = 6
+	style.content_margin_bottom = 6
+	return style
