@@ -29,6 +29,14 @@ const TERRAIN_RESOURCES := {
 	2: ["Iron", "Coal", "Stone"]
 }
 const POPULATION_PROFESSIONS := ["Farmers", "Laborers", "Craftsmen", "Clergy", "Aristocrats", "Soldiers"]
+const POPULATION_STRATA := {
+	"Farmers": "Poor",
+	"Laborers": "Poor",
+	"Craftsmen": "Middle",
+	"Clergy": "Middle",
+	"Aristocrats": "Rich",
+	"Soldiers": "Poor"
+}
 const POPULATION_RELIGIONS := ["Old Rite", "Sun Faith", "River Creed", "Ancestor Faith", "Earth Temple"]
 const POPULATION_IDEOLOGIES := ["Traditionalist", "Reformist", "Royalist", "Liberal"]
 const SPEED_DAYS_PER_SECOND := [0.0, 1.0, 2.0, 4.0, 8.0, 16.0]
@@ -60,6 +68,10 @@ var population_summary_label: Label
 var population_list: ItemList
 var population_details: Label
 var campaign_tabs: TabContainer
+var population_ledger: PanelContainer
+var population_ledger_title: Label
+var population_ledger_summary: Label
+var population_ledger_tree: Tree
 var pause_button: Button
 var speed_buttons: Array[Button] = []
 var speed_button_group: ButtonGroup
@@ -201,6 +213,11 @@ func _build_interface() -> void:
 	population_summary_label.add_theme_color_override("font_color", Color("#c9c0ad"))
 	population_page.add_child(population_summary_label)
 
+	var open_ledger_button := Button.new()
+	open_ledger_button.text = "Open Population Ledger"
+	open_ledger_button.pressed.connect(_show_population_ledger)
+	population_page.add_child(open_ledger_button)
+
 	population_list = ItemList.new()
 	population_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	population_list.item_selected.connect(_on_population_group_selected)
@@ -242,10 +259,67 @@ func _build_interface() -> void:
 
 	var hint := Label.new()
 	hint.position = Vector2(MAP_ORIGIN.x, 720)
-	hint.text = "Province and population details are in the right-hand tabs. Space pauses; keys 1-5 change speed."
+	hint.text = "Select a province; the Population tab opens its full census ledger. Space pauses; keys 1-5 change speed."
 	hint.add_theme_color_override("font_color", Color("#82919c"))
 	ui.add_child(hint)
+	_build_population_ledger(ui)
 	_update_speed_controls()
+
+
+func _build_population_ledger(ui: Control) -> void:
+	population_ledger = PanelContainer.new()
+	population_ledger.position = Vector2(52, 112)
+	population_ledger.size = Vector2(1176, 640)
+	population_ledger.z_index = 10
+	ui.add_child(population_ledger)
+
+	var ledger_stack := VBoxContainer.new()
+	ledger_stack.add_theme_constant_override("separation", 10)
+	population_ledger.add_child(ledger_stack)
+
+	var ledger_header := HBoxContainer.new()
+	ledger_stack.add_child(ledger_header)
+
+	population_ledger_title = Label.new()
+	population_ledger_title.add_theme_font_size_override("font_size", 22)
+	population_ledger_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	ledger_header.add_child(population_ledger_title)
+
+	var close_button := Button.new()
+	close_button.text = "Close"
+	close_button.pressed.connect(_hide_population_ledger)
+	ledger_header.add_child(close_button)
+
+	population_ledger_summary = Label.new()
+	population_ledger_summary.add_theme_color_override("font_color", Color("#c6a664"))
+	ledger_stack.add_child(population_ledger_summary)
+
+	population_ledger_tree = Tree.new()
+	population_ledger_tree.columns = 8
+	population_ledger_tree.column_titles_visible = true
+	population_ledger_tree.hide_root = true
+	population_ledger_tree.select_mode = Tree.SELECT_ROW
+	population_ledger_tree.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	population_ledger_tree.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var column_titles := [
+		"Profession", "Stratum", "Culture", "Religion", "Ideology",
+		"Population", "Literacy", "Militancy"
+	]
+	var column_widths := [135, 95, 135, 135, 125, 150, 100, 100]
+	for column in range(column_titles.size()):
+		population_ledger_tree.set_column_title(column, column_titles[column])
+		population_ledger_tree.set_column_custom_minimum_width(column, column_widths[column])
+	ledger_stack.add_child(population_ledger_tree)
+	population_ledger.hide()
+
+
+func _show_population_ledger() -> void:
+	_refresh_population_ledger()
+	population_ledger.show()
+
+
+func _hide_population_ledger() -> void:
+	population_ledger.hide()
 
 
 func _generate_world() -> void:
@@ -445,6 +519,8 @@ func _input(event: InputEvent) -> void:
 		return
 	if event.button_index != MOUSE_BUTTON_LEFT or not event.pressed:
 		return
+	if population_ledger.visible:
+		return
 
 	var local_position: Vector2 = event.position - MAP_ORIGIN
 	var x := floori(local_position.x / CELL_SIZE)
@@ -548,6 +624,7 @@ func _refresh_population_panel() -> void:
 		population_list.clear()
 		population_details.text = ""
 		selected_population_group = -1
+		_refresh_population_ledger()
 		return
 
 	var cell: Dictionary = cells[_cell_index(selected_cell.x, selected_cell.y)]
@@ -576,6 +653,7 @@ func _refresh_population_panel() -> void:
 	selected_population_group = clampi(selected_population_group, 0, displayed_population_groups.size() - 1)
 	population_list.select(selected_population_group)
 	_on_population_group_selected(selected_population_group)
+	_refresh_population_ledger()
 
 
 func _on_population_group_selected(index: int) -> void:
@@ -584,14 +662,52 @@ func _on_population_group_selected(index: int) -> void:
 
 	selected_population_group = index
 	var group: Dictionary = displayed_population_groups[index]
-	population_details.text = "%s\nCulture: %s\nReligion: %s\nIdeology: %s\nPopulation: %s\nLiteracy: %.1f%%\nMilitancy: %.1f / 10" % [
+	population_details.text = "%s - %s stratum\nCulture: %s\nReligion: %s\nIdeology: %s\nPopulation: %s\nLiteracy: %.1f%%\nMilitancy: %.1f / 10" % [
 		group["profession"],
+		group["stratum"],
 		group["culture"],
 		group["religion"],
 		group["ideology"],
 		_format_population(group["size"]),
 		group["literacy"],
 		group["militancy"]
+	]
+
+
+func _refresh_population_ledger() -> void:
+	population_ledger_tree.clear()
+	if selected_cell.x < 0:
+		population_ledger_title.text = "Population Ledger"
+		population_ledger_summary.text = "Select a province to view its population groups."
+		return
+
+	var cell: Dictionary = cells[_cell_index(selected_cell.x, selected_cell.y)]
+	population_ledger_title.text = "%s - Population Ledger" % cell["name"]
+	var root := population_ledger_tree.create_item()
+	var cultures := {}
+	var religions := {}
+	var professions := {}
+	for group in cell["population_groups"]:
+		cultures[group["culture"]] = true
+		religions[group["religion"]] = true
+		professions[group["profession"]] = true
+
+		var row := population_ledger_tree.create_item(root)
+		row.set_text(0, group["profession"])
+		row.set_text(1, group["stratum"])
+		row.set_text(2, group["culture"])
+		row.set_text(3, group["religion"])
+		row.set_text(4, group["ideology"])
+		row.set_text(5, _format_population(group["size"]))
+		row.set_text(6, "%.1f%%" % group["literacy"])
+		row.set_text(7, "%.1f" % group["militancy"])
+
+	population_ledger_summary.text = "%d entries  |  %d professions  |  %d cultures  |  %d religions  |  %s residents" % [
+		cell["population_groups"].size(),
+		professions.size(),
+		cultures.size(),
+		religions.size(),
+		_format_population(cell["population"])
 	]
 
 
@@ -650,25 +766,44 @@ func _simulate_population_month() -> void:
 
 
 func _generate_population_groups(total_population: int, majority_culture: String) -> Array[Dictionary]:
-	var group_count := rng.randi_range(2, 4)
-	var occupations: Array = POPULATION_PROFESSIONS.duplicate()
-	var weights: Array[int] = []
+	var cultures: Array[String] = [majority_culture]
+	var culture_count := rng.randi_range(2, 3)
+	while cultures.size() < culture_count:
+		var culture := _generate_culture_name()
+		if not cultures.has(culture):
+			cultures.append(culture)
+
+	var available_religions: Array = POPULATION_RELIGIONS.duplicate()
+	var religions: Array[String] = []
+	var religion_count := rng.randi_range(2, 3)
+	for index in range(religion_count):
+		var religion_index := rng.randi_range(0, available_religions.size() - 1)
+		religions.append(available_religions.pop_at(religion_index))
+
+	var categories: Array[Dictionary] = []
 	var total_weight := 0
-	for index in range(group_count):
-		var weight := rng.randi_range(20, 100)
-		weights.append(weight)
-		total_weight += weight
+	for profession in POPULATION_PROFESSIONS:
+		for culture in cultures:
+			for religion in religions:
+				var weight := rng.randi_range(20, 100)
+				categories.append({
+					"profession": profession,
+					"culture": culture,
+					"religion": religion,
+					"weight": weight
+				})
+				total_weight += weight
 
 	var groups: Array[Dictionary] = []
 	var assigned_population := 0
-	for index in range(group_count):
+	for index in range(categories.size()):
+		var category: Dictionary = categories[index]
 		var group_size := total_population - assigned_population
-		if index < group_count - 1:
-			group_size = maxi(1, floori(float(total_population) * weights[index] / total_weight))
+		if index < categories.size() - 1:
+			group_size = maxi(1, floori(float(total_population) * category["weight"] / total_weight))
 		assigned_population += group_size
 
-		var occupation_index := rng.randi_range(0, occupations.size() - 1)
-		var profession: String = occupations.pop_at(occupation_index)
+		var profession: String = category["profession"]
 		var literacy := rng.randf_range(3.0, 22.0)
 		if profession == "Clergy":
 			literacy = rng.randf_range(45.0, 78.0)
@@ -677,8 +812,9 @@ func _generate_population_groups(total_population: int, majority_culture: String
 
 		groups.append({
 			"profession": profession,
-			"culture": _generate_culture_name() if rng.randf() < 0.15 else majority_culture,
-			"religion": POPULATION_RELIGIONS[rng.randi_range(0, POPULATION_RELIGIONS.size() - 1)],
+			"stratum": POPULATION_STRATA[profession],
+			"culture": category["culture"],
+			"religion": category["religion"],
 			"ideology": POPULATION_IDEOLOGIES[rng.randi_range(0, POPULATION_IDEOLOGIES.size() - 1)],
 			"size": group_size,
 			"literacy": literacy,
