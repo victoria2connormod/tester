@@ -1,7 +1,7 @@
 extends Node2D
 
-const MAP_ORIGIN := Vector2(24, 126)
-const CELL_SIZE := 36
+const BASE_MAP_ORIGIN := Vector2(24, 126)
+const BASE_CELL_SIZE := 36
 const MAP_WIDTH := 26
 const MAP_HEIGHT := 16
 const CIVILIZATION_NAME_STEMS := [
@@ -57,11 +57,22 @@ var displayed_population_groups: Array = []
 var displayed_population_categories: Array[String] = []
 var ledger_sort_column := 5
 var ledger_sort_ascending := false
+var map_origin := BASE_MAP_ORIGIN
+var cell_size := float(BASE_CELL_SIZE)
+var map_scale := 1.0
 
+var ui_root: Control
+var header_panel: PanelContainer
+var subtitle_label: Label
 var date_label: Label
 var speed_status_label: Label
 var nation_status_label: Label
+var map_heading_label: Label
+var sidebar_panel: PanelContainer
+var hint_label: Label
 var seed_label: Label
+var title_label: Label
+var header_row_control: HBoxContainer
 var province_title: Label
 var province_details: Label
 var country_details: RichTextLabel
@@ -82,6 +93,8 @@ var speed_button_group: ButtonGroup
 
 func _ready() -> void:
 	_build_interface()
+	_layout_interface()
+	get_viewport().size_changed.connect(_layout_interface)
 	_generate_world()
 
 
@@ -99,47 +112,45 @@ func _build_interface() -> void:
 	var layer := CanvasLayer.new()
 	add_child(layer)
 
-	var ui := Control.new()
-	ui.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	ui.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	ui.theme = _create_ui_theme()
-	layer.add_child(ui)
+	ui_root = Control.new()
+	ui_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	ui_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	ui_root.theme = _create_ui_theme()
+	layer.add_child(ui_root)
 
-	var header := PanelContainer.new()
-	header.position = Vector2(24, 20)
-	header.size = Vector2(1232, 78)
-	ui.add_child(header)
+	header_panel = PanelContainer.new()
+	ui_root.add_child(header_panel)
 
-	var header_row := HBoxContainer.new()
-	header_row.add_theme_constant_override("separation", 12)
-	header.add_child(header_row)
+	header_row_control = HBoxContainer.new()
+	header_row_control.add_theme_constant_override("separation", 12)
+	header_panel.add_child(header_row_control)
 
-	var title := Label.new()
-	title.text = "THE CAMPAIGN"
-	title.add_theme_font_size_override("font_size", 23)
-	title.add_theme_color_override("font_color", Color("#e6d4ad"))
-	header_row.add_child(title)
+	title_label = Label.new()
+	title_label.text = "THE CAMPAIGN"
+	title_label.add_theme_font_size_override("font_size", 23)
+	title_label.add_theme_color_override("font_color", Color("#e6d4ad"))
+	header_row_control.add_child(title_label)
 
-	var subtitle := Label.new()
-	subtitle.text = "Political world map"
-	subtitle.add_theme_color_override("font_color", Color("#aab8c2"))
-	header_row.add_child(subtitle)
+	subtitle_label = Label.new()
+	subtitle_label.text = "Political world map"
+	subtitle_label.add_theme_color_override("font_color", Color("#aab8c2"))
+	header_row_control.add_child(subtitle_label)
 
 	nation_status_label = Label.new()
 	nation_status_label.add_theme_color_override("font_color", Color("#d2b778"))
-	header_row.add_child(nation_status_label)
+	header_row_control.add_child(nation_status_label)
 
 	var spacer := Control.new()
 	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	header_row.add_child(spacer)
+	header_row_control.add_child(spacer)
 
 	date_label = Label.new()
 	date_label.add_theme_font_size_override("font_size", 18)
-	header_row.add_child(date_label)
+	header_row_control.add_child(date_label)
 
 	speed_status_label = Label.new()
 	speed_status_label.add_theme_color_override("font_color", Color("#aab8c2"))
-	header_row.add_child(speed_status_label)
+	header_row_control.add_child(speed_status_label)
 
 	speed_button_group = ButtonGroup.new()
 	speed_button_group.allow_unpress = false
@@ -149,7 +160,7 @@ func _build_interface() -> void:
 	pause_button.toggle_mode = true
 	pause_button.button_group = speed_button_group
 	pause_button.pressed.connect(_set_game_speed.bind(0))
-	header_row.add_child(pause_button)
+	header_row_control.add_child(pause_button)
 
 	for speed in range(1, SPEED_DAYS_PER_SECOND.size()):
 		var speed_button := Button.new()
@@ -161,23 +172,20 @@ func _build_interface() -> void:
 		speed_button.toggle_mode = true
 		speed_button.button_group = speed_button_group
 		speed_button.pressed.connect(_set_game_speed.bind(speed))
-		header_row.add_child(speed_button)
+		header_row_control.add_child(speed_button)
 		speed_buttons.append(speed_button)
 
-	var map_heading := Label.new()
-	map_heading.position = Vector2(MAP_ORIGIN.x, 100)
-	map_heading.text = "POLITICAL MAP"
-	map_heading.add_theme_color_override("font_color", Color("#c6a664"))
-	ui.add_child(map_heading)
+	map_heading_label = Label.new()
+	map_heading_label.text = "POLITICAL MAP"
+	map_heading_label.add_theme_color_override("font_color", Color("#c6a664"))
+	ui_root.add_child(map_heading_label)
 
-	var sidebar := PanelContainer.new()
-	sidebar.position = Vector2(980, 126)
-	sidebar.size = Vector2(276, 576)
-	ui.add_child(sidebar)
+	sidebar_panel = PanelContainer.new()
+	ui_root.add_child(sidebar_panel)
 
 	var sidebar_stack := VBoxContainer.new()
 	sidebar_stack.add_theme_constant_override("separation", 10)
-	sidebar.add_child(sidebar_stack)
+	sidebar_panel.add_child(sidebar_stack)
 
 	campaign_tabs = TabContainer.new()
 	campaign_tabs.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -204,7 +212,7 @@ func _build_interface() -> void:
 	province_page.add_child(province_details)
 
 	var population_page := VBoxContainer.new()
-	population_page.name = "Population"
+	population_page.name = "Pops"
 	population_page.add_theme_constant_override("separation", 8)
 	campaign_tabs.add_child(population_page)
 
@@ -232,7 +240,7 @@ func _build_interface() -> void:
 	population_page.add_child(population_details)
 
 	var civilizations_page := VBoxContainer.new()
-	civilizations_page.name = "Civilizations"
+	civilizations_page.name = "Nations"
 	civilizations_page.add_theme_constant_override("separation", 8)
 	campaign_tabs.add_child(civilizations_page)
 
@@ -256,23 +264,87 @@ func _build_interface() -> void:
 	world_footer.add_child(seed_label)
 
 	var regenerate_button := Button.new()
-	regenerate_button.text = "New World"
+	regenerate_button.text = "New"
+	regenerate_button.tooltip_text = "Generate another world"
 	regenerate_button.pressed.connect(_generate_world)
 	world_footer.add_child(regenerate_button)
 
-	var hint := Label.new()
-	hint.position = Vector2(MAP_ORIGIN.x, 720)
-	hint.text = "Select a province; the Population tab opens its full census ledger. Space pauses; keys 1-5 change speed."
-	hint.add_theme_color_override("font_color", Color("#82919c"))
-	ui.add_child(hint)
-	_build_population_ledger(ui)
+	hint_label = Label.new()
+	hint_label.add_theme_color_override("font_color", Color("#82919c"))
+	ui_root.add_child(hint_label)
+	_build_population_ledger(ui_root)
 	_update_speed_controls()
+
+
+func _layout_interface() -> void:
+	if header_panel == null:
+		return
+
+	_apply_interface_layout(get_viewport_rect().size)
+
+
+func _apply_interface_layout(viewport_size: Vector2) -> void:
+	var margin := clampf(viewport_size.x * 0.02, 12.0, 24.0)
+	var map_gap := clampf(viewport_size.x * 0.016, 12.0, 20.0)
+	var header_top := clampf(viewport_size.y * 0.025, 12.0, 20.0)
+	var header_height := clampf(viewport_size.y * 0.0975, 60.0, 78.0)
+	header_panel.position = Vector2(margin, header_top)
+
+	var map_top := header_top + header_height + maxf(14.0, viewport_size.y * 0.035)
+	var sidebar_target_width := clampf(viewport_size.x * 0.215, 190.0, 276.0)
+	var map_available_width := viewport_size.x - margin * 2.0 - map_gap - sidebar_target_width
+	var map_available_height := viewport_size.y - map_top - maxf(56.0, viewport_size.y * 0.08)
+	map_scale = minf(
+		1.0,
+		minf(
+			map_available_width / (MAP_WIDTH * BASE_CELL_SIZE),
+			map_available_height / (MAP_HEIGHT * BASE_CELL_SIZE)
+		)
+	)
+	cell_size = BASE_CELL_SIZE * map_scale
+	map_origin = Vector2(margin, map_top)
+
+	map_heading_label.position = Vector2(margin, map_top - 26.0)
+	var sidebar_x := margin + MAP_WIDTH * cell_size + map_gap
+	sidebar_panel.position = Vector2(sidebar_x, map_top)
+	sidebar_panel.size = Vector2(
+		minf(sidebar_target_width, viewport_size.x - margin - sidebar_x),
+		maxf(240.0, viewport_size.y - map_top - maxf(24.0, viewport_size.y * 0.12))
+	)
+
+	var compact_layout := viewport_size.x < 1180.0
+	subtitle_label.visible = viewport_size.x >= 1180.0
+	nation_status_label.visible = viewport_size.x >= 1180.0
+	header_row_control.add_theme_constant_override("separation", 6 if compact_layout else 12)
+	date_label.add_theme_font_size_override("font_size", 18 if not compact_layout else 14)
+	speed_status_label.add_theme_font_size_override("font_size", 15 if not compact_layout else 12)
+	title_label.add_theme_font_size_override("font_size", 18 if compact_layout else 23)
+	pause_button.custom_minimum_size.x = 58.0 if compact_layout else 0.0
+	for speed_button in speed_buttons:
+		speed_button.custom_minimum_size.x = 36.0 if compact_layout else 0.0
+		speed_button.add_theme_font_size_override("font_size", 13 if compact_layout else 15)
+	header_panel.size = Vector2(viewport_size.x - margin * 2.0, header_height)
+
+	hint_label.text = (
+		"Select province | Pops: census ledger | Space: pause | 1-5: speed"
+		if not compact_layout
+		else "Space: pause | 1-5: speed | Open Pops for the census ledger"
+	)
+	hint_label.position = Vector2(margin, viewport_size.y - 42.0)
+	hint_label.add_theme_font_size_override("font_size", 13 if not compact_layout else 11)
+
+	var ledger_margin := clampf(viewport_size.x * 0.02, 12.0, 24.0)
+	var ledger_top := clampf(viewport_size.y * 0.14, 72.0, 112.0)
+	population_ledger.position = Vector2(ledger_margin, ledger_top)
+	population_ledger.size = Vector2(
+		maxf(240.0, viewport_size.x - ledger_margin * 2.0),
+		maxf(220.0, viewport_size.y - ledger_top - ledger_margin)
+	)
+	queue_redraw()
 
 
 func _build_population_ledger(ui: Control) -> void:
 	population_ledger = PanelContainer.new()
-	population_ledger.position = Vector2(52, 112)
-	population_ledger.size = Vector2(1176, 640)
 	population_ledger.z_index = 10
 	ui.add_child(population_ledger)
 
@@ -440,9 +512,10 @@ func _generate_world() -> void:
 
 func _draw() -> void:
 	draw_rect(get_viewport_rect(), Color("#101d27"))
+	var frame_padding := 5.0 * map_scale
 	var map_frame := Rect2(
-		MAP_ORIGIN - Vector2(5, 5),
-		Vector2(MAP_WIDTH * CELL_SIZE + 10, MAP_HEIGHT * CELL_SIZE + 10)
+		map_origin - Vector2(frame_padding, frame_padding),
+		Vector2(MAP_WIDTH * cell_size + frame_padding * 2.0, MAP_HEIGHT * cell_size + frame_padding * 2.0)
 	)
 	draw_rect(map_frame, Color("#253844"))
 	draw_rect(map_frame, Color("#9a7a43"), false, 2.0)
@@ -451,8 +524,8 @@ func _draw() -> void:
 		for x in range(MAP_WIDTH):
 			var cell: Dictionary = cells[_cell_index(x, y)]
 			var rect := Rect2(
-				MAP_ORIGIN + Vector2(x * CELL_SIZE, y * CELL_SIZE),
-				Vector2(CELL_SIZE - 1, CELL_SIZE - 1)
+				map_origin + Vector2(x * cell_size, y * cell_size),
+				Vector2(cell_size - map_scale, cell_size - map_scale)
 			)
 			if not cell["land"]:
 				draw_rect(rect, Color("#29434d"))
@@ -474,9 +547,10 @@ func _draw() -> void:
 
 	for country in countries:
 		var capital: Vector2i = country["capital"]
-		var center := MAP_ORIGIN + Vector2(capital.x * CELL_SIZE, capital.y * CELL_SIZE)
-		draw_circle(center + Vector2(CELL_SIZE / 2.0, CELL_SIZE / 2.0), 6.0, Color("#202b2d"))
-		draw_circle(center + Vector2(CELL_SIZE / 2.0, CELL_SIZE / 2.0), 3.0, Color("#f0d18a"))
+		var center := map_origin + Vector2(capital.x * cell_size, capital.y * cell_size)
+		var capital_center := center + Vector2(cell_size / 2.0, cell_size / 2.0)
+		draw_circle(capital_center, 6.0 * map_scale, Color("#202b2d"))
+		draw_circle(capital_center, 3.0 * map_scale, Color("#f0d18a"))
 
 
 func _draw_province_edges(x: int, y: int, rect: Rect2) -> void:
@@ -527,9 +601,9 @@ func _input(event: InputEvent) -> void:
 	if population_ledger.visible:
 		return
 
-	var local_position: Vector2 = event.position - MAP_ORIGIN
-	var x := floori(local_position.x / CELL_SIZE)
-	var y := floori(local_position.y / CELL_SIZE)
+	var local_position: Vector2 = event.position - map_origin
+	var x := floori(local_position.x / cell_size)
+	var y := floori(local_position.y / cell_size)
 	if x < 0 or x >= MAP_WIDTH or y < 0 or y >= MAP_HEIGHT:
 		return
 	if not cells[_cell_index(x, y)]["land"]:
@@ -589,7 +663,7 @@ func _update_interface(refresh_overviews: bool = true) -> void:
 		return
 
 	date_label.text = "%s %d, %d" % [_month_name(month), day, year]
-	seed_label.text = "World seed: %d" % world_seed
+	seed_label.text = "Seed %d" % world_seed
 	var player_country: Dictionary = countries[player_country_index]
 	nation_status_label.text = "%s  |  Pop. %s" % [
 		player_country["name"],
