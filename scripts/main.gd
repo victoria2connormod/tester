@@ -4,7 +4,13 @@ const MAP_ORIGIN := Vector2(24, 126)
 const CELL_SIZE := 36
 const MAP_WIDTH := 26
 const MAP_HEIGHT := 16
-const COUNTRY_NAMES := ["Aurelia", "Borealis", "Caledon", "Demeria", "Estara", "Faron"]
+const CIVILIZATION_NAME_STEMS := [
+	"Aster", "Bore", "Cale", "Demer", "Est", "Faron", "Galen", "Hadr",
+	"Istr", "Luth", "Maren", "Nover", "Orien", "Pell", "Riven", "Soren",
+	"Teren", "Valen", "Wester", "Yor"
+]
+const CIVILIZATION_NAME_ENDINGS := ["ia", "on", "en", "ar", "ora", "um", "is", "eth"]
+const CULTURE_ENDINGS := ["ian", "ese", "ish", "ic", "ite"]
 const PROVINCE_NAMES := [
 	"Westhaven", "Northpass", "Greyford", "Brighton", "Oakshire", "Redwater",
 	"Stonefield", "Fairview", "Highmoor", "Kingsport", "Lakewood", "Eastwatch",
@@ -13,7 +19,8 @@ const PROVINCE_NAMES := [
 ]
 const COUNTRY_COLORS := [
 	Color("#b85c52"), Color("#527ca8"), Color("#c59b4b"),
-	Color("#638b63"), Color("#9871a8"), Color("#4b9b9b")
+	Color("#638b63"), Color("#9871a8"), Color("#4b9b9b"),
+	Color("#ba7950"), Color("#8f5f69")
 ]
 const TERRAIN_NAMES := ["Plains", "Forest", "Highlands"]
 const TERRAIN_RESOURCES := {
@@ -21,6 +28,9 @@ const TERRAIN_RESOURCES := {
 	1: ["Timber", "Furs", "Iron"],
 	2: ["Iron", "Coal", "Stone"]
 }
+const POPULATION_PROFESSIONS := ["Farmers", "Laborers", "Craftsmen", "Clergy", "Aristocrats", "Soldiers"]
+const POPULATION_RELIGIONS := ["Old Rite", "Sun Faith", "River Creed", "Ancestor Faith", "Earth Temple"]
+const POPULATION_IDEOLOGIES := ["Traditionalist", "Reformist", "Royalist", "Liberal"]
 const SPEED_DAYS_PER_SECOND := [0.0, 1.0, 2.0, 4.0, 8.0, 16.0]
 
 var rng := RandomNumberGenerator.new()
@@ -33,13 +43,23 @@ var month := 1
 var year := 1836
 var game_speed := 0
 var day_progress := 0.0
+var player_country_index := 0
+var selected_population_group := -1
+var displayed_population_groups: Array = []
 
 var date_label: Label
 var speed_status_label: Label
+var nation_status_label: Label
 var seed_label: Label
 var province_title: Label
 var province_details: Label
 var country_details: RichTextLabel
+var civilization_count_label: Label
+var population_province_label: Label
+var population_summary_label: Label
+var population_list: ItemList
+var population_details: Label
+var campaign_tabs: TabContainer
 var pause_button: Button
 var speed_buttons: Array[Button] = []
 var speed_button_group: ButtonGroup
@@ -76,19 +96,23 @@ func _build_interface() -> void:
 	ui.add_child(header)
 
 	var header_row := HBoxContainer.new()
-	header_row.add_theme_constant_override("separation", 20)
+	header_row.add_theme_constant_override("separation", 12)
 	header.add_child(header_row)
 
 	var title := Label.new()
-	title.text = "NEW WORLD"
-	title.add_theme_font_size_override("font_size", 26)
+	title.text = "THE CAMPAIGN"
+	title.add_theme_font_size_override("font_size", 23)
 	title.add_theme_color_override("font_color", Color("#e6d4ad"))
 	header_row.add_child(title)
 
 	var subtitle := Label.new()
-	subtitle.text = "A procedural grand strategy prototype"
+	subtitle.text = "Political world map"
 	subtitle.add_theme_color_override("font_color", Color("#aab8c2"))
 	header_row.add_child(subtitle)
+
+	nation_status_label = Label.new()
+	nation_status_label.add_theme_color_override("font_color", Color("#d2b778"))
+	header_row.add_child(nation_status_label)
 
 	var spacer := Control.new()
 	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -137,59 +161,88 @@ func _build_interface() -> void:
 	ui.add_child(sidebar)
 
 	var sidebar_stack := VBoxContainer.new()
-	sidebar_stack.add_theme_constant_override("separation", 12)
+	sidebar_stack.add_theme_constant_override("separation", 10)
 	sidebar.add_child(sidebar_stack)
 
-	var world_heading := Label.new()
-	world_heading.text = "WORLD"
-	world_heading.add_theme_font_size_override("font_size", 18)
-	world_heading.add_theme_color_override("font_color", Color("#d2b778"))
-	sidebar_stack.add_child(world_heading)
+	campaign_tabs = TabContainer.new()
+	campaign_tabs.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	campaign_tabs.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	sidebar_stack.add_child(campaign_tabs)
 
-	seed_label = Label.new()
-	seed_label.add_theme_color_override("font_color", Color("#aab8c2"))
-	sidebar_stack.add_child(seed_label)
-
-	var regenerate_button := Button.new()
-	regenerate_button.text = "Generate new world"
-	regenerate_button.pressed.connect(_generate_world)
-	sidebar_stack.add_child(regenerate_button)
-
-	var divider := HSeparator.new()
-	sidebar_stack.add_child(divider)
-
+	var province_page := VBoxContainer.new()
+	province_page.name = "Province"
+	province_page.add_theme_constant_override("separation", 12)
+	campaign_tabs.add_child(province_page)
 	var province_heading := Label.new()
 	province_heading.text = "SELECTED PROVINCE"
 	province_heading.add_theme_color_override("font_color", Color("#c6a664"))
-	sidebar_stack.add_child(province_heading)
+	province_page.add_child(province_heading)
 
 	province_title = Label.new()
 	province_title.add_theme_font_size_override("font_size", 20)
 	province_title.add_theme_color_override("font_color", Color("#f0dfbb"))
-	sidebar_stack.add_child(province_title)
+	province_page.add_child(province_title)
 
 	province_details = Label.new()
 	province_details.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	province_details.add_theme_color_override("font_color", Color("#aab8c2"))
-	sidebar_stack.add_child(province_details)
+	province_page.add_child(province_details)
 
-	var country_divider := HSeparator.new()
-	sidebar_stack.add_child(country_divider)
+	var population_page := VBoxContainer.new()
+	population_page.name = "Population"
+	population_page.add_theme_constant_override("separation", 8)
+	campaign_tabs.add_child(population_page)
 
-	var countries_heading := Label.new()
-	countries_heading.text = "NATIONS"
-	countries_heading.add_theme_color_override("font_color", Color("#c6a664"))
-	sidebar_stack.add_child(countries_heading)
+	population_province_label = Label.new()
+	population_province_label.add_theme_color_override("font_color", Color("#c6a664"))
+	population_page.add_child(population_province_label)
+
+	population_summary_label = Label.new()
+	population_summary_label.add_theme_color_override("font_color", Color("#c9c0ad"))
+	population_page.add_child(population_summary_label)
+
+	population_list = ItemList.new()
+	population_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	population_list.item_selected.connect(_on_population_group_selected)
+	population_page.add_child(population_list)
+
+	population_details = Label.new()
+	population_details.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	population_details.add_theme_color_override("font_color", Color("#dfd5c1"))
+	population_page.add_child(population_details)
+
+	var civilizations_page := VBoxContainer.new()
+	civilizations_page.name = "Civilizations"
+	civilizations_page.add_theme_constant_override("separation", 8)
+	campaign_tabs.add_child(civilizations_page)
+
+	civilization_count_label = Label.new()
+	civilization_count_label.add_theme_color_override("font_color", Color("#c6a664"))
+	civilizations_page.add_child(civilization_count_label)
 
 	country_details = RichTextLabel.new()
-	country_details.fit_content = true
-	country_details.scroll_active = false
+	country_details.scroll_active = true
+	country_details.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	country_details.add_theme_color_override("default_color", Color("#c9c0ad"))
-	sidebar_stack.add_child(country_details)
+	civilizations_page.add_child(country_details)
+
+	var world_footer := HBoxContainer.new()
+	world_footer.add_theme_constant_override("separation", 8)
+	sidebar_stack.add_child(world_footer)
+
+	seed_label = Label.new()
+	seed_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	seed_label.add_theme_color_override("font_color", Color("#aab8c2"))
+	world_footer.add_child(seed_label)
+
+	var regenerate_button := Button.new()
+	regenerate_button.text = "New World"
+	regenerate_button.pressed.connect(_generate_world)
+	world_footer.add_child(regenerate_button)
 
 	var hint := Label.new()
 	hint.position = Vector2(MAP_ORIGIN.x, 720)
-	hint.text = "Select a province to inspect it. Space pauses or resumes; keys 1-5 change speed."
+	hint.text = "Province and population details are in the right-hand tabs. Space pauses; keys 1-5 change speed."
 	hint.add_theme_color_override("font_color", Color("#82919c"))
 	ui.add_child(hint)
 	_update_speed_controls()
@@ -224,6 +277,7 @@ func _generate_world() -> void:
 				"land": is_land,
 				"country": -1,
 				"population": 0,
+				"population_groups": [],
 				"terrain": 0,
 				"resources": {},
 				"name": ""
@@ -237,30 +291,44 @@ func _generate_world() -> void:
 		cells[_cell_index(center.x, center.y)]["land"] = true
 		land_positions.append(center)
 
+	var max_civilizations := mini(8, land_positions.size())
+	var min_civilizations := mini(3, max_civilizations)
+	var civilization_count := rng.randi_range(min_civilizations, max_civilizations)
+	var minimum_capital_distance := maxf(
+		2.0,
+		sqrt(float(land_positions.size()) / float(civilization_count)) * 0.45
+	)
 	var capital_positions: Array[Vector2i] = []
 	var attempts := 0
-	while capital_positions.size() < COUNTRY_NAMES.size() and attempts < 1200:
+	while capital_positions.size() < civilization_count and attempts < 1200:
 		attempts += 1
 		var candidate: Vector2i = land_positions[rng.randi_range(0, land_positions.size() - 1)]
 		var spaced := true
 		for capital in capital_positions:
-			if candidate.distance_to(capital) < 5.0:
+			if candidate.distance_to(capital) < minimum_capital_distance:
 				spaced = false
 				break
 		if spaced:
 			capital_positions.append(candidate)
 
-	if capital_positions.is_empty():
-		capital_positions.append(land_positions[0])
+	for position in land_positions:
+		if capital_positions.size() >= civilization_count:
+			break
+		if not capital_positions.has(position):
+			capital_positions.append(position)
 
 	for index in range(capital_positions.size()):
 		countries.append({
-			"name": COUNTRY_NAMES[index],
+			"name": _generate_civilization_name(),
+			"culture": _generate_culture_name(),
 			"color": COUNTRY_COLORS[index],
 			"capital": capital_positions[index],
 			"provinces": 0,
 			"population": 0
 		})
+
+	player_country_index = rng.randi_range(0, countries.size() - 1)
+	selected_cell = capital_positions[player_country_index]
 
 	for position in land_positions:
 		var nearest_country := 0
@@ -275,6 +343,10 @@ func _generate_world() -> void:
 		var cell: Dictionary = cells[index]
 		cell["country"] = nearest_country
 		cell["population"] = rng.randi_range(12000, 185000)
+		cell["population_groups"] = _generate_population_groups(
+			cell["population"],
+			countries[nearest_country]["culture"]
+		)
 		cell["terrain"] = rng.randi_range(0, TERRAIN_NAMES.size() - 1)
 		cell["resources"] = _generate_resources(cell["terrain"])
 		cell["name"] = PROVINCE_NAMES[rng.randi_range(0, PROVINCE_NAMES.size() - 1)]
@@ -404,13 +476,17 @@ func _update_speed_controls() -> void:
 
 func _advance_day() -> void:
 	day += 1
+	var month_changed := false
 	if day > _days_in_month(month, year):
 		day = 1
 		month += 1
+		month_changed = true
 		if month > 12:
 			month = 1
 			year += 1
-	_update_interface()
+	if month_changed:
+		_simulate_population_month()
+	_update_interface(month_changed)
 
 
 func _days_in_month(value: int, current_year: int) -> int:
@@ -427,24 +503,24 @@ func _is_leap_year(value: int) -> bool:
 	return value % 400 == 0 or (value % 4 == 0 and value % 100 != 0)
 
 
-func _update_interface() -> void:
+func _update_interface(refresh_overviews: bool = true) -> void:
 	if date_label == null:
 		return
 
 	date_label.text = "%s %d, %d" % [_month_name(month), day, year]
 	seed_label.text = "World seed: %d" % world_seed
-
-	country_details.clear()
-	for country in countries:
-		country_details.push_color(country["color"])
-		country_details.add_text("● ")
-		country_details.pop()
-		country_details.add_text("%s  |  %d provinces" % [country["name"], country["provinces"]])
-		country_details.newline()
+	var player_country: Dictionary = countries[player_country_index]
+	nation_status_label.text = "%s  |  Pop. %s" % [
+		player_country["name"],
+		_format_population(player_country["population"])
+	]
 
 	if selected_cell.x < 0:
 		province_title.text = "No province selected"
 		province_details.text = "Click a colored province on the map."
+		if refresh_overviews:
+			_refresh_population_panel()
+			_refresh_civilization_panel()
 		return
 
 	var cell: Dictionary = cells[_cell_index(selected_cell.x, selected_cell.y)]
@@ -458,6 +534,179 @@ func _update_interface() -> void:
 		TERRAIN_NAMES[cell["terrain"]],
 		_format_population(cell["population"]),
 		"\n".join(resource_lines)
+	]
+	if refresh_overviews:
+		_refresh_population_panel()
+		_refresh_civilization_panel()
+
+
+func _refresh_population_panel() -> void:
+	if selected_cell.x < 0:
+		displayed_population_groups.clear()
+		population_province_label.text = "No province selected"
+		population_summary_label.text = "Select a province to inspect its population."
+		population_list.clear()
+		population_details.text = ""
+		selected_population_group = -1
+		return
+
+	var cell: Dictionary = cells[_cell_index(selected_cell.x, selected_cell.y)]
+	displayed_population_groups = cell["population_groups"]
+	population_province_label.text = "%s - %s" % [
+		cell["name"],
+		countries[cell["country"]]["name"]
+	]
+	population_summary_label.text = "%s people in %d population groups" % [
+		_format_population(cell["population"]),
+		displayed_population_groups.size()
+	]
+
+	population_list.clear()
+	for group in displayed_population_groups:
+		population_list.add_item("%s  |  %s" % [
+			group["profession"],
+			_format_population(group["size"])
+		])
+
+	if displayed_population_groups.is_empty():
+		population_details.text = "No population groups."
+		selected_population_group = -1
+		return
+
+	selected_population_group = clampi(selected_population_group, 0, displayed_population_groups.size() - 1)
+	population_list.select(selected_population_group)
+	_on_population_group_selected(selected_population_group)
+
+
+func _on_population_group_selected(index: int) -> void:
+	if index < 0 or index >= displayed_population_groups.size():
+		return
+
+	selected_population_group = index
+	var group: Dictionary = displayed_population_groups[index]
+	population_details.text = "%s\nCulture: %s\nReligion: %s\nIdeology: %s\nPopulation: %s\nLiteracy: %.1f%%\nMilitancy: %.1f / 10" % [
+		group["profession"],
+		group["culture"],
+		group["religion"],
+		group["ideology"],
+		_format_population(group["size"]),
+		group["literacy"],
+		group["militancy"]
+	]
+
+
+func _refresh_civilization_panel() -> void:
+	civilization_count_label.text = "%d independent civilizations" % countries.size()
+	country_details.clear()
+	for country in countries:
+		country_details.push_color(country["color"])
+		country_details.add_text("● %s\n" % country["name"])
+		country_details.pop()
+		country_details.add_text("Culture: %s\n" % country["culture"])
+		country_details.add_text("Provinces: %d  |  Population: %s\n\n" % [
+			country["provinces"],
+			_format_population(country["population"])
+		])
+
+
+func _simulate_population_month() -> void:
+	var population_totals: Array[int] = []
+	for country in countries:
+		population_totals.append(0)
+
+	for cell_index in range(cells.size()):
+		var cell: Dictionary = cells[cell_index]
+		if not cell["land"]:
+			continue
+
+		var province_population := 0
+		var groups: Array = cell["population_groups"]
+		for group in groups:
+			var growth_rate := rng.randf_range(0.0007, 0.0013)
+			group["size"] += maxi(1, roundi(float(group["size"]) * growth_rate))
+
+			var literacy_gain := 0.01
+			match group["profession"]:
+				"Clergy":
+					literacy_gain = 0.08
+				"Craftsmen":
+					literacy_gain = 0.04
+				"Aristocrats":
+					literacy_gain = 0.03
+			group["literacy"] = minf(99.9, group["literacy"] + literacy_gain)
+			group["militancy"] = clampf(
+				group["militancy"] + rng.randf_range(-0.02, 0.03),
+				0.0,
+				10.0
+			)
+			province_population += group["size"]
+
+		cell["population"] = province_population
+		cells[cell_index] = cell
+		population_totals[cell["country"]] += province_population
+
+	for country_index in range(countries.size()):
+		countries[country_index]["population"] = population_totals[country_index]
+
+
+func _generate_population_groups(total_population: int, majority_culture: String) -> Array[Dictionary]:
+	var group_count := rng.randi_range(2, 4)
+	var occupations: Array = POPULATION_PROFESSIONS.duplicate()
+	var weights: Array[int] = []
+	var total_weight := 0
+	for index in range(group_count):
+		var weight := rng.randi_range(20, 100)
+		weights.append(weight)
+		total_weight += weight
+
+	var groups: Array[Dictionary] = []
+	var assigned_population := 0
+	for index in range(group_count):
+		var group_size := total_population - assigned_population
+		if index < group_count - 1:
+			group_size = maxi(1, floori(float(total_population) * weights[index] / total_weight))
+		assigned_population += group_size
+
+		var occupation_index := rng.randi_range(0, occupations.size() - 1)
+		var profession: String = occupations.pop_at(occupation_index)
+		var literacy := rng.randf_range(3.0, 22.0)
+		if profession == "Clergy":
+			literacy = rng.randf_range(45.0, 78.0)
+		elif profession == "Craftsmen" or profession == "Aristocrats":
+			literacy = rng.randf_range(15.0, 48.0)
+
+		groups.append({
+			"profession": profession,
+			"culture": _generate_culture_name() if rng.randf() < 0.15 else majority_culture,
+			"religion": POPULATION_RELIGIONS[rng.randi_range(0, POPULATION_RELIGIONS.size() - 1)],
+			"ideology": POPULATION_IDEOLOGIES[rng.randi_range(0, POPULATION_IDEOLOGIES.size() - 1)],
+			"size": group_size,
+			"literacy": literacy,
+			"militancy": rng.randf_range(0.0, 4.0)
+		})
+	return groups
+
+
+func _generate_civilization_name() -> String:
+	for attempt in range(100):
+		var candidate := "%s%s" % [
+			CIVILIZATION_NAME_STEMS[rng.randi_range(0, CIVILIZATION_NAME_STEMS.size() - 1)],
+			CIVILIZATION_NAME_ENDINGS[rng.randi_range(0, CIVILIZATION_NAME_ENDINGS.size() - 1)]
+		]
+		var unique := true
+		for country in countries:
+			if country["name"] == candidate:
+				unique = false
+				break
+		if unique:
+			return candidate
+	return "Civilization %d" % (countries.size() + 1)
+
+
+func _generate_culture_name() -> String:
+	return "%s%s" % [
+		CIVILIZATION_NAME_STEMS[rng.randi_range(0, CIVILIZATION_NAME_STEMS.size() - 1)],
+		CULTURE_ENDINGS[rng.randi_range(0, CULTURE_ENDINGS.size() - 1)]
 	]
 
 
