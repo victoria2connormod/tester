@@ -16,6 +16,11 @@ const COUNTRY_COLORS := [
 	Color("#638b63"), Color("#9871a8"), Color("#4b9b9b")
 ]
 const TERRAIN_NAMES := ["Plains", "Forest", "Highlands"]
+const TERRAIN_RESOURCES := {
+	0: ["Grain", "Livestock", "Coal"],
+	1: ["Timber", "Furs", "Iron"],
+	2: ["Iron", "Coal", "Stone"]
+}
 
 var rng := RandomNumberGenerator.new()
 var cells: Array[Dictionary] = []
@@ -43,6 +48,7 @@ func _build_interface() -> void:
 
 	var ui := Control.new()
 	ui.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	ui.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	layer.add_child(ui)
 
 	var header := PanelContainer.new()
@@ -171,6 +177,7 @@ func _generate_world() -> void:
 				"country": -1,
 				"population": 0,
 				"terrain": 0,
+				"resources": {},
 				"name": ""
 			}
 			cells.append(cell)
@@ -221,6 +228,7 @@ func _generate_world() -> void:
 		cell["country"] = nearest_country
 		cell["population"] = rng.randi_range(12000, 185000)
 		cell["terrain"] = rng.randi_range(0, TERRAIN_NAMES.size() - 1)
+		cell["resources"] = _generate_resources(cell["terrain"])
 		cell["name"] = PROVINCE_NAMES[rng.randi_range(0, PROVINCE_NAMES.size() - 1)]
 		cells[index] = cell
 
@@ -281,7 +289,7 @@ func _draw_province_edges(x: int, y: int, rect: Rect2) -> void:
 			draw_line(edge[1], edge[2], edge_color, 1.5)
 
 
-func _unhandled_input(event: InputEvent) -> void:
+func _input(event: InputEvent) -> void:
 	if not event is InputEventMouseButton:
 		return
 	if event.button_index != MOUSE_BUTTON_LEFT or not event.pressed:
@@ -328,11 +336,26 @@ func _update_interface() -> void:
 	var cell: Dictionary = cells[_cell_index(selected_cell.x, selected_cell.y)]
 	var country: Dictionary = countries[cell["country"]]
 	province_title.text = cell["name"]
-	province_details.text = "%s\n%s\nPopulation: %s" % [
+	var resource_lines := PackedStringArray()
+	for resource_name in cell["resources"]:
+		resource_lines.append("%s: %d/5 abundance" % [resource_name, cell["resources"][resource_name]])
+	province_details.text = "%s\nTerrain: %s\nPopulation: %s\n\nResources\n%s" % [
 		country["name"],
 		TERRAIN_NAMES[cell["terrain"]],
-		_format_population(cell["population"])
+		_format_population(cell["population"]),
+		"\n".join(resource_lines)
 	]
+
+
+func _generate_resources(terrain: int) -> Dictionary:
+	var available_resources: Array = TERRAIN_RESOURCES[terrain].duplicate()
+	var resource_count := rng.randi_range(1, available_resources.size())
+	var resources := {}
+	for index in range(resource_count):
+		var resource_index := rng.randi_range(0, available_resources.size() - 1)
+		var resource_name: String = available_resources.pop_at(resource_index)
+		resources[resource_name] = rng.randi_range(1, 5)
+	return resources
 
 
 func _cell_index(x: int, y: int) -> int:
