@@ -21,25 +21,43 @@ const TERRAIN_RESOURCES := {
 	1: ["Timber", "Furs", "Iron"],
 	2: ["Iron", "Coal", "Stone"]
 }
+const SPEED_DAYS_PER_SECOND := [0.0, 1.0, 2.0, 4.0, 8.0, 16.0]
 
 var rng := RandomNumberGenerator.new()
 var cells: Array[Dictionary] = []
 var countries: Array[Dictionary] = []
 var selected_cell := Vector2i(-1, -1)
 var world_seed := 0
+var day := 1
 var month := 1
 var year := 1836
+var game_speed := 0
+var day_progress := 0.0
 
 var date_label: Label
+var speed_status_label: Label
 var seed_label: Label
 var province_title: Label
 var province_details: Label
 var country_details: Label
+var pause_button: Button
+var speed_buttons: Array[Button] = []
+var speed_button_group: ButtonGroup
 
 
 func _ready() -> void:
 	_build_interface()
 	_generate_world()
+
+
+func _process(delta: float) -> void:
+	if game_speed == 0:
+		return
+
+	day_progress += delta * SPEED_DAYS_PER_SECOND[game_speed]
+	while day_progress >= 1.0:
+		day_progress -= 1.0
+		_advance_day()
 
 
 func _build_interface() -> void:
@@ -78,10 +96,32 @@ func _build_interface() -> void:
 	date_label.add_theme_font_size_override("font_size", 18)
 	header_row.add_child(date_label)
 
-	var next_button := Button.new()
-	next_button.text = "Advance month"
-	next_button.pressed.connect(_advance_month)
-	header_row.add_child(next_button)
+	speed_status_label = Label.new()
+	speed_status_label.add_theme_color_override("font_color", Color("#aab8c2"))
+	header_row.add_child(speed_status_label)
+
+	speed_button_group = ButtonGroup.new()
+	speed_button_group.allow_unpress = false
+
+	pause_button = Button.new()
+	pause_button.text = "Pause"
+	pause_button.toggle_mode = true
+	pause_button.button_group = speed_button_group
+	pause_button.pressed.connect(_set_game_speed.bind(0))
+	header_row.add_child(pause_button)
+
+	for speed in range(1, SPEED_DAYS_PER_SECOND.size()):
+		var speed_button := Button.new()
+		speed_button.text = "%dx" % speed
+		speed_button.tooltip_text = "%d game day%s per real second" % [
+			int(SPEED_DAYS_PER_SECOND[speed]),
+			"" if SPEED_DAYS_PER_SECOND[speed] == 1.0 else "s"
+		]
+		speed_button.toggle_mode = true
+		speed_button.button_group = speed_button_group
+		speed_button.pressed.connect(_set_game_speed.bind(speed))
+		header_row.add_child(speed_button)
+		speed_buttons.append(speed_button)
 
 	var map_heading := Label.new()
 	map_heading.position = Vector2(MAP_ORIGIN.x, 100)
@@ -144,16 +184,19 @@ func _build_interface() -> void:
 
 	var hint := Label.new()
 	hint.position = Vector2(MAP_ORIGIN.x, 720)
-	hint.text = "Select a province to inspect it. Use Generate new world to roll a new seed."
+	hint.text = "Select a province to inspect it. Space pauses or resumes; keys 1-5 change speed."
 	hint.add_theme_color_override("font_color", Color("#82919c"))
 	ui.add_child(hint)
+	_update_speed_controls()
 
 
 func _generate_world() -> void:
 	world_seed = randi()
 	rng.seed = world_seed
+	day = 1
 	month = 1
 	year = 1836
+	day_progress = 0.0
 	selected_cell = Vector2i(-1, -1)
 	cells.clear()
 	countries.clear()
@@ -290,6 +333,28 @@ func _draw_province_edges(x: int, y: int, rect: Rect2) -> void:
 
 
 func _input(event: InputEvent) -> void:
+	if event is InputEventKey:
+		if not event.pressed or event.echo:
+			return
+		var requested_speed := -1
+		match event.keycode:
+			KEY_SPACE:
+				requested_speed = 1 if game_speed == 0 else 0
+			KEY_1:
+				requested_speed = 1
+			KEY_2:
+				requested_speed = 2
+			KEY_3:
+				requested_speed = 3
+			KEY_4:
+				requested_speed = 4
+			KEY_5:
+				requested_speed = 5
+		if requested_speed >= 0:
+			_set_game_speed(requested_speed)
+			get_viewport().set_input_as_handled()
+		return
+
 	if not event is InputEventMouseButton:
 		return
 	if event.button_index != MOUSE_BUTTON_LEFT or not event.pressed:
@@ -308,19 +373,51 @@ func _input(event: InputEvent) -> void:
 	queue_redraw()
 
 
-func _advance_month() -> void:
-	month += 1
-	if month > 12:
-		month = 1
-		year += 1
+func _set_game_speed(speed: int) -> void:
+	game_speed = clampi(speed, 0, SPEED_DAYS_PER_SECOND.size() - 1)
+	day_progress = 0.0
+	_update_speed_controls()
+
+
+func _update_speed_controls() -> void:
+	if pause_button == null:
+		return
+	pause_button.button_pressed = game_speed == 0
+	for index in range(speed_buttons.size()):
+		speed_buttons[index].button_pressed = index + 1 == game_speed
+	speed_status_label.text = "Paused" if game_speed == 0 else "Speed %d" % game_speed
+
+
+func _advance_day() -> void:
+	day += 1
+	if day > _days_in_month(month, year):
+		day = 1
+		month += 1
+		if month > 12:
+			month = 1
+			year += 1
 	_update_interface()
+
+
+func _days_in_month(value: int, current_year: int) -> int:
+	match value:
+		2:
+			return 29 if _is_leap_year(current_year) else 28
+		4, 6, 9, 11:
+			return 30
+		_:
+			return 31
+
+
+func _is_leap_year(value: int) -> bool:
+	return value % 400 == 0 or (value % 4 == 0 and value % 100 != 0)
 
 
 func _update_interface() -> void:
 	if date_label == null:
 		return
 
-	date_label.text = "%s %d" % [_month_name(month), year]
+	date_label.text = "%s %d, %d" % [_month_name(month), day, year]
 	seed_label.text = "World seed: %d" % world_seed
 
 	var nation_lines := PackedStringArray()
