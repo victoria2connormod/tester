@@ -124,6 +124,7 @@ func _ready() -> void:
 	_layout_interface()
 	get_viewport().size_changed.connect(_layout_interface)
 	_generate_world()
+	_layout_interface()
 
 
 func _process(delta: float) -> void:
@@ -222,9 +223,17 @@ func _build_interface() -> void:
 	sidebar_panel = PanelContainer.new()
 	ui_root.add_child(sidebar_panel)
 
+	var sidebar_scroll := ScrollContainer.new()
+	sidebar_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	sidebar_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	sidebar_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	sidebar_panel.add_child(sidebar_scroll)
+
 	var sidebar_stack := VBoxContainer.new()
+	sidebar_stack.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	sidebar_stack.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	sidebar_stack.add_theme_constant_override("separation", 10)
-	sidebar_panel.add_child(sidebar_stack)
+	sidebar_scroll.add_child(sidebar_stack)
 
 	campaign_tabs = TabContainer.new()
 	campaign_tabs.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -265,7 +274,11 @@ func _build_interface() -> void:
 
 	for building in EconomySimulator.BUILDING_TYPES:
 		var build_button := Button.new()
-		build_button.text = "%s (%s)" % [
+		build_button.text = "%s  $%s" % [
+			building,
+			economy.format_market_quantity(EconomySimulator.BUILDING_COSTS[building])
+		]
+		build_button.tooltip_text = "Construct %s for %s." % [
 			building,
 			economy.format_money(EconomySimulator.BUILDING_COSTS[building])
 		]
@@ -278,33 +291,36 @@ func _build_interface() -> void:
 	building_feedback_label.add_theme_color_override("font_color", Color("#c9c0ad"))
 	province_content.add_child(building_feedback_label)
 
-	var population_page := VBoxContainer.new()
+	var population_page := ScrollContainer.new()
 	population_page.name = "Pops"
-	population_page.add_theme_constant_override("separation", 8)
 	campaign_tabs.add_child(population_page)
+	var population_content := VBoxContainer.new()
+	population_content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	population_content.add_theme_constant_override("separation", 8)
+	population_page.add_child(population_content)
 
 	population_province_label = Label.new()
 	population_province_label.add_theme_color_override("font_color", Color("#c6a664"))
-	population_page.add_child(population_province_label)
+	population_content.add_child(population_province_label)
 
 	population_summary_label = Label.new()
 	population_summary_label.add_theme_color_override("font_color", Color("#c9c0ad"))
-	population_page.add_child(population_summary_label)
+	population_content.add_child(population_summary_label)
 
 	var open_ledger_button := Button.new()
-	open_ledger_button.text = "Open Population Ledger"
+	open_ledger_button.text = "Census Ledger"
 	open_ledger_button.pressed.connect(_show_population_ledger)
-	population_page.add_child(open_ledger_button)
+	population_content.add_child(open_ledger_button)
 
 	population_list = ItemList.new()
-	population_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	population_list.custom_minimum_size.y = 150
 	population_list.item_selected.connect(_on_population_category_selected)
-	population_page.add_child(population_list)
+	population_content.add_child(population_list)
 
 	population_details = Label.new()
 	population_details.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	population_details.add_theme_color_override("font_color", Color("#dfd5c1"))
-	population_page.add_child(population_details)
+	population_content.add_child(population_details)
 
 	var civilizations_page := VBoxContainer.new()
 	civilizations_page.name = "Nations"
@@ -312,6 +328,7 @@ func _build_interface() -> void:
 	campaign_tabs.add_child(civilizations_page)
 
 	civilization_count_label = Label.new()
+	civilization_count_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	civilization_count_label.add_theme_color_override("font_color", Color("#c6a664"))
 	civilizations_page.add_child(civilization_count_label)
 
@@ -321,38 +338,42 @@ func _build_interface() -> void:
 	country_details.add_theme_color_override("default_color", Color("#c9c0ad"))
 	civilizations_page.add_child(country_details)
 
-	var economy_page := VBoxContainer.new()
+	var economy_page := ScrollContainer.new()
 	economy_page.name = "Econ"
-	economy_page.add_theme_constant_override("separation", 6)
 	campaign_tabs.add_child(economy_page)
+	var economy_content := VBoxContainer.new()
+	economy_content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	economy_content.add_theme_constant_override("separation", 6)
+	economy_page.add_child(economy_content)
 
 	economy_summary_label = Label.new()
 	economy_summary_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	economy_summary_label.add_theme_color_override("font_color", Color("#dfd5c1"))
-	economy_page.add_child(economy_summary_label)
+	economy_content.add_child(economy_summary_label)
 
 	economy_feedback_label = Label.new()
 	economy_feedback_label.text = "Markets and budgets settle at each monthly tick."
 	economy_feedback_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	economy_feedback_label.add_theme_color_override("font_color", Color("#c6a664"))
-	economy_page.add_child(economy_feedback_label)
+	economy_content.add_child(economy_feedback_label)
 
 	var tax_heading := Label.new()
 	tax_heading.text = "POPULATION TAX RATES"
 	tax_heading.add_theme_color_override("font_color", Color("#c6a664"))
-	economy_page.add_child(tax_heading)
+	economy_content.add_child(tax_heading)
 	for stratum in ["Poor", "Middle", "Rich"]:
-		_add_tax_control(economy_page, stratum)
+		_add_tax_control(economy_content, stratum)
 
 	var market_heading := Label.new()
 	market_heading.text = "WORLD MARKET - MONTHLY"
+	market_heading.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	market_heading.add_theme_color_override("font_color", Color("#c6a664"))
-	economy_page.add_child(market_heading)
+	economy_content.add_child(market_heading)
 
 	market_list = ItemList.new()
-	market_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	market_list.custom_minimum_size.y = 180
 	market_list.add_theme_font_size_override("font_size", 12)
-	economy_page.add_child(market_list)
+	economy_content.add_child(market_list)
 
 	var warfare_page := ScrollContainer.new()
 	warfare_page.name = "War"
@@ -364,6 +385,7 @@ func _build_interface() -> void:
 
 	var warfare_heading := Label.new()
 	warfare_heading.text = "ARMY AND FOREIGN POLICY"
+	warfare_heading.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	warfare_heading.add_theme_color_override("font_color", Color("#c6a664"))
 	warfare_content.add_child(warfare_heading)
 
@@ -389,7 +411,7 @@ func _build_interface() -> void:
 	warfare_content.add_child(warfare_move_button)
 
 	warfare_attack_button = Button.new()
-	warfare_attack_button.text = "Attack Selected Province"
+	warfare_attack_button.text = "Attack Province"
 	warfare_attack_button.tooltip_text = "Order an attack on the adjacent enemy province."
 	warfare_attack_button.pressed.connect(_attack_selected_province)
 	warfare_content.add_child(warfare_attack_button)
@@ -410,6 +432,7 @@ func _build_interface() -> void:
 
 	seed_label = Label.new()
 	seed_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	seed_label.add_theme_font_size_override("font_size", 12)
 	seed_label.add_theme_color_override("font_color", Color("#aab8c2"))
 	world_footer.add_child(seed_label)
 
@@ -420,6 +443,7 @@ func _build_interface() -> void:
 	world_footer.add_child(regenerate_button)
 
 	campaign_goal_label = Label.new()
+	campaign_goal_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	campaign_goal_label.add_theme_color_override("font_color", Color("#d2b778"))
 	campaign_goal_label.add_theme_font_size_override("font_size", 12)
 	sidebar_stack.add_child(campaign_goal_label)
@@ -473,8 +497,15 @@ func _apply_interface_layout(viewport_size: Vector2) -> void:
 
 	var map_top := header_top + header_height + maxf(14.0, viewport_size.y * 0.035)
 	var sidebar_target_width := clampf(viewport_size.x * 0.215, 190.0, 276.0)
-	var map_available_width := viewport_size.x - margin * 2.0 - map_gap - sidebar_target_width
-	var map_available_height := viewport_size.y - map_top - maxf(56.0, viewport_size.y * 0.08)
+	var sidebar_width := maxf(sidebar_target_width, sidebar_panel.get_combined_minimum_size().x)
+	var map_available_width := maxf(
+		1.0,
+		viewport_size.x - margin * 2.0 - map_gap - sidebar_width
+	)
+	var map_available_height := maxf(
+		1.0,
+		viewport_size.y - map_top - maxf(56.0, viewport_size.y * 0.08)
+	)
 	map_scale = minf(
 		1.0,
 		minf(
@@ -488,9 +519,10 @@ func _apply_interface_layout(viewport_size: Vector2) -> void:
 	map_heading_label.position = Vector2(margin, map_top - 26.0)
 	var sidebar_x := margin + MAP_WIDTH * cell_size + map_gap
 	sidebar_panel.position = Vector2(sidebar_x, map_top)
+	var sidebar_bottom_margin := clampf(viewport_size.y * 0.03, 8.0, 24.0)
 	sidebar_panel.size = Vector2(
-		minf(sidebar_target_width, viewport_size.x - margin - sidebar_x),
-		maxf(240.0, viewport_size.y - map_top - maxf(24.0, viewport_size.y * 0.12))
+		maxf(0.0, minf(sidebar_width, viewport_size.x - margin - sidebar_x)),
+		maxf(1.0, viewport_size.y - map_top - sidebar_bottom_margin)
 	)
 
 	var compact_layout := viewport_size.x < 1180.0
@@ -891,6 +923,7 @@ func _update_interface(refresh_overviews: bool = true) -> void:
 
 	date_label.text = "%s %d, %d" % [_month_name(month), day, year]
 	seed_label.text = "Seed %d" % world_seed
+	seed_label.tooltip_text = "World seed %d" % world_seed
 	var player_country: Dictionary = countries[player_country_index]
 	nation_status_label.text = "%s  %s  Pop %s  Army %s" % [
 		player_country["name"],

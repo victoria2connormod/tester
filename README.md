@@ -16,7 +16,7 @@ The monthly economy models nine goods, resource extraction, farms, workshops and
 
 The **War** tab supports one active neighboring war per country, reserve mobilization, marching across friendly provinces, and monthly battles for adjacent provinces. Terrain affects defense; combat removes soldier population, raises war exhaustion and militancy, and can transfer province ownership. Computer opponents may counterattack during war. White peace ends a war without changing borders. The campaign objective is to capture three foreign provinces by 1846.
 
-Run the focused simulation checks with `godot --headless --path . --script res://tests/economy_simulator_test.gd`, `godot --headless --path . --script res://tests/military_simulator_test.gd`, and `godot --headless --path . --script res://tests/campaign_loop_test.gd`.
+Run the focused checks with `godot --headless --path . --script res://tests/economy_simulator_test.gd`, `godot --headless --path . --script res://tests/military_simulator_test.gd`, `godot --headless --path . --script res://tests/campaign_loop_test.gd`, and `godot --headless --path . --script res://tests/layout_test.gd`.
 
 ## Current scope
 
