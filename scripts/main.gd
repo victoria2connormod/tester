@@ -42,6 +42,7 @@ const POPULATION_IDEOLOGIES := ["Traditionalist", "Reformist", "Royalist", "Libe
 const SPEED_DAYS_PER_SECOND := [0.0, 1.0, 2.0, 4.0, 8.0, 16.0]
 
 var rng := RandomNumberGenerator.new()
+var economy := EconomySimulator.new()
 var cells: Array[Dictionary] = []
 var countries: Array[Dictionary] = []
 var selected_cell := Vector2i(-1, -1)
@@ -86,6 +87,14 @@ var population_ledger: PanelContainer
 var population_ledger_title: Label
 var population_ledger_summary: Label
 var population_ledger_tree: Tree
+var economy_summary_label: Label
+var economy_feedback_label: Label
+var market_list: ItemList
+var tax_sliders: Dictionary = {}
+var tax_rate_labels: Dictionary = {}
+var building_summary_label: Label
+var building_feedback_label: Label
+var development_buttons: Dictionary = {}
 var pause_button: Button
 var speed_buttons: Array[Button] = []
 var speed_button_group: ButtonGroup
@@ -192,24 +201,52 @@ func _build_interface() -> void:
 	campaign_tabs.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	sidebar_stack.add_child(campaign_tabs)
 
-	var province_page := VBoxContainer.new()
+	var province_page := ScrollContainer.new()
 	province_page.name = "Province"
-	province_page.add_theme_constant_override("separation", 12)
 	campaign_tabs.add_child(province_page)
+	var province_content := VBoxContainer.new()
+	province_content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	province_content.add_theme_constant_override("separation", 12)
+	province_page.add_child(province_content)
+
 	var province_heading := Label.new()
 	province_heading.text = "SELECTED PROVINCE"
 	province_heading.add_theme_color_override("font_color", Color("#c6a664"))
-	province_page.add_child(province_heading)
+	province_content.add_child(province_heading)
 
 	province_title = Label.new()
 	province_title.add_theme_font_size_override("font_size", 20)
 	province_title.add_theme_color_override("font_color", Color("#f0dfbb"))
-	province_page.add_child(province_title)
+	province_content.add_child(province_title)
 
 	province_details = Label.new()
 	province_details.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	province_details.add_theme_color_override("font_color", Color("#aab8c2"))
-	province_page.add_child(province_details)
+	province_content.add_child(province_details)
+
+	var development_heading := Label.new()
+	development_heading.text = "PROVINCIAL INDUSTRY"
+	development_heading.add_theme_color_override("font_color", Color("#c6a664"))
+	province_content.add_child(development_heading)
+
+	building_summary_label = Label.new()
+	building_summary_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	province_content.add_child(building_summary_label)
+
+	for building in EconomySimulator.BUILDING_TYPES:
+		var build_button := Button.new()
+		build_button.text = "%s (%s)" % [
+			building,
+			economy.format_money(EconomySimulator.BUILDING_COSTS[building])
+		]
+		build_button.pressed.connect(_build_industry.bind(building))
+		province_content.add_child(build_button)
+		development_buttons[building] = build_button
+
+	building_feedback_label = Label.new()
+	building_feedback_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	building_feedback_label.add_theme_color_override("font_color", Color("#c9c0ad"))
+	province_content.add_child(building_feedback_label)
 
 	var population_page := VBoxContainer.new()
 	population_page.name = "Pops"
@@ -254,6 +291,39 @@ func _build_interface() -> void:
 	country_details.add_theme_color_override("default_color", Color("#c9c0ad"))
 	civilizations_page.add_child(country_details)
 
+	var economy_page := VBoxContainer.new()
+	economy_page.name = "Econ"
+	economy_page.add_theme_constant_override("separation", 6)
+	campaign_tabs.add_child(economy_page)
+
+	economy_summary_label = Label.new()
+	economy_summary_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	economy_summary_label.add_theme_color_override("font_color", Color("#dfd5c1"))
+	economy_page.add_child(economy_summary_label)
+
+	economy_feedback_label = Label.new()
+	economy_feedback_label.text = "Markets and budgets settle at each monthly tick."
+	economy_feedback_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	economy_feedback_label.add_theme_color_override("font_color", Color("#c6a664"))
+	economy_page.add_child(economy_feedback_label)
+
+	var tax_heading := Label.new()
+	tax_heading.text = "POPULATION TAX RATES"
+	tax_heading.add_theme_color_override("font_color", Color("#c6a664"))
+	economy_page.add_child(tax_heading)
+	for stratum in ["Poor", "Middle", "Rich"]:
+		_add_tax_control(economy_page, stratum)
+
+	var market_heading := Label.new()
+	market_heading.text = "WORLD MARKET - MONTHLY"
+	market_heading.add_theme_color_override("font_color", Color("#c6a664"))
+	economy_page.add_child(market_heading)
+
+	market_list = ItemList.new()
+	market_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	market_list.add_theme_font_size_override("font_size", 12)
+	economy_page.add_child(market_list)
+
 	var world_footer := HBoxContainer.new()
 	world_footer.add_theme_constant_override("separation", 8)
 	sidebar_stack.add_child(world_footer)
@@ -274,6 +344,31 @@ func _build_interface() -> void:
 	ui_root.add_child(hint_label)
 	_build_population_ledger(ui_root)
 	_update_speed_controls()
+
+
+func _add_tax_control(parent: VBoxContainer, stratum: String) -> void:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 5)
+	parent.add_child(row)
+
+	var title := Label.new()
+	title.text = stratum
+	title.custom_minimum_size.x = 48
+	row.add_child(title)
+
+	var slider := HSlider.new()
+	slider.min_value = 0
+	slider.max_value = 50
+	slider.step = 1
+	slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	slider.value_changed.connect(_on_tax_rate_changed.bind(stratum))
+	row.add_child(slider)
+	tax_sliders[stratum] = slider
+
+	var rate_label := Label.new()
+	rate_label.custom_minimum_size.x = 38
+	row.add_child(rate_label)
+	tax_rate_labels[stratum] = rate_label
 
 
 func _layout_interface() -> void:
@@ -506,6 +601,7 @@ func _generate_world() -> void:
 		countries[nearest_country]["provinces"] += 1
 		countries[nearest_country]["population"] += cell["population"]
 
+	economy.reset(cells, countries, rng)
 	_update_interface()
 	queue_redraw()
 
@@ -640,7 +736,7 @@ func _advance_day() -> void:
 			month = 1
 			year += 1
 	if month_changed:
-		_simulate_population_month()
+		economy.advance_month(cells, countries, rng)
 	_update_interface(month_changed)
 
 
@@ -676,6 +772,8 @@ func _update_interface(refresh_overviews: bool = true) -> void:
 		if refresh_overviews:
 			_refresh_population_panel()
 			_refresh_civilization_panel()
+			_refresh_economy_panel()
+			_update_development_controls()
 		return
 
 	var cell: Dictionary = cells[_cell_index(selected_cell.x, selected_cell.y)]
@@ -693,6 +791,106 @@ func _update_interface(refresh_overviews: bool = true) -> void:
 	if refresh_overviews:
 		_refresh_population_panel()
 		_refresh_civilization_panel()
+		_refresh_economy_panel()
+		_update_development_controls()
+
+
+func _refresh_economy_panel() -> void:
+	if countries.is_empty():
+		return
+
+	var country: Dictionary = countries[player_country_index]
+	var budget: Dictionary = country["last_budget"]
+	economy_summary_label.text = "%s Treasury: %s\nTaxes %s  |  Administration %s  |  Education %s\nConstruction %s  |  Last net balance %s" % [
+		country["name"],
+		economy.format_money(country["treasury"]),
+		economy.format_money(budget["taxes"]),
+		economy.format_money(budget["administration"]),
+		economy.format_money(budget["education"]),
+		economy.format_money(budget["construction"]),
+		economy.format_money(budget["balance"])
+	]
+	for stratum in tax_sliders:
+		var rate: float = country["tax_rates"][stratum]
+		tax_sliders[stratum].set_value_no_signal(roundi(rate * 100.0))
+		tax_rate_labels[stratum].text = "%d%%" % roundi(rate * 100.0)
+
+	market_list.clear()
+	for good in EconomySimulator.GOODS:
+		var entry: Dictionary = economy.market[good]
+		market_list.add_item("%s %s S%s D%s St%s %d%%" % [
+			good,
+			economy.format_price(entry["price"]),
+			economy.format_market_quantity(entry["supply"]),
+			economy.format_market_quantity(entry["demand"]),
+			economy.format_market_quantity(entry["stock"]),
+			roundi(entry["fulfillment"] * 100.0)
+		])
+
+
+func _update_development_controls() -> void:
+	if selected_cell.x < 0:
+		building_summary_label.text = "Select a province to inspect industry."
+		for building in development_buttons:
+			development_buttons[building].disabled = true
+			development_buttons[building].tooltip_text = "Select a province first."
+		return
+
+	var cell: Dictionary = cells[_cell_index(selected_cell.x, selected_cell.y)]
+	var country: Dictionary = countries[cell["country"]]
+	var buildings: Dictionary = cell["buildings"]
+	var levels := PackedStringArray()
+	for building in EconomySimulator.BUILDING_TYPES:
+		levels.append("%s %d" % [building, buildings[building]])
+	building_summary_label.text = "%s control\n%s" % [
+		"Your" if cell["country"] == player_country_index else country["name"],
+		"  |  ".join(levels)
+	]
+
+	for building in EconomySimulator.BUILDING_TYPES:
+		var button: Button = development_buttons[building]
+		var is_player_province: bool = cell["country"] == player_country_index
+		button.disabled = not is_player_province or not economy.can_build(cell, countries[player_country_index], building)
+		button.tooltip_text = _building_tooltip(cell, building, is_player_province)
+
+
+func _building_tooltip(cell: Dictionary, building: String, is_player_province: bool) -> String:
+	if not is_player_province:
+		return "Construction is limited to your country's provinces."
+	if cell["buildings"][building] >= EconomySimulator.MAX_BUILDING_LEVEL:
+		return "This industry is already at maximum level."
+	if countries[player_country_index]["treasury"] < EconomySimulator.BUILDING_COSTS[building]:
+		return "Insufficient treasury."
+	if building == "Mine":
+		for mineral in ["Coal", "Iron", "Stone"]:
+			if cell["resources"].get(mineral, 0) > 0:
+				return "Build a mine to increase local mineral production."
+		return "Mines require a coal, iron, or stone deposit."
+	if building == "Lumberyard" and cell["terrain"] != 1:
+		return "Lumberyards require forest terrain."
+	return "Construct one level for %s." % economy.format_money(EconomySimulator.BUILDING_COSTS[building])
+
+
+func _on_tax_rate_changed(value: float, stratum: String) -> void:
+	if countries.is_empty():
+		return
+	economy.set_tax_rate(countries[player_country_index], stratum, value / 100.0)
+	tax_rate_labels[stratum].text = "%d%%" % roundi(value)
+	economy_feedback_label.text = "%s tax changes take effect at the next monthly budget." % stratum
+
+
+func _build_industry(building: String) -> void:
+	if selected_cell.x < 0:
+		return
+	var cell: Dictionary = cells[_cell_index(selected_cell.x, selected_cell.y)]
+	if cell["country"] != player_country_index:
+		building_feedback_label.text = "Construction is limited to your country's provinces."
+		return
+
+	var result: Dictionary = economy.build(cell, countries[player_country_index], building)
+	building_feedback_label.text = result["message"]
+	_update_interface()
+	queue_redraw()
 
 
 func _refresh_population_panel() -> void:
@@ -758,6 +956,7 @@ func _on_population_category_selected(index: int) -> void:
 	var total_population := 0
 	var literacy_total := 0.0
 	var militancy_total := 0.0
+	var needs_satisfaction_total := 0.0
 	for group in displayed_population_groups:
 		if group["profession"] != profession:
 			continue
@@ -765,10 +964,12 @@ func _on_population_category_selected(index: int) -> void:
 		total_population += group["size"]
 		literacy_total += group["literacy"] * group["size"]
 		militancy_total += group["militancy"] * group["size"]
+		needs_satisfaction_total += group["needs_satisfaction"] * group["size"]
 
 	var average_literacy := literacy_total / total_population
 	var average_militancy := militancy_total / total_population
-	population_details.text = "%s - %s stratum\nPopulation: %s (%d entries)\nCultures: %s\nReligions: %s\nAvg. literacy: %.1f%%\nAvg. militancy: %.1f / 10" % [
+	var average_needs_satisfaction := needs_satisfaction_total / total_population
+	population_details.text = "%s - %s stratum\nPopulation: %s (%d entries)\nCultures: %s\nReligions: %s\nAvg. literacy: %.1f%%\nNeeds met: %.1f%%\nAvg. militancy: %.1f / 10" % [
 		profession,
 		category_groups[0]["stratum"],
 		_format_population(total_population),
@@ -776,6 +977,7 @@ func _on_population_category_selected(index: int) -> void:
 		_format_category_distribution(category_groups, "culture"),
 		_format_category_distribution(category_groups, "religion"),
 		average_literacy,
+		average_needs_satisfaction,
 		average_militancy
 	]
 
@@ -912,46 +1114,6 @@ func _refresh_civilization_panel() -> void:
 			country["provinces"],
 			_format_population(country["population"])
 		])
-
-
-func _simulate_population_month() -> void:
-	var population_totals: Array[int] = []
-	for country in countries:
-		population_totals.append(0)
-
-	for cell_index in range(cells.size()):
-		var cell: Dictionary = cells[cell_index]
-		if not cell["land"]:
-			continue
-
-		var province_population := 0
-		var groups: Array = cell["population_groups"]
-		for group in groups:
-			var growth_rate := rng.randf_range(0.0007, 0.0013)
-			group["size"] += maxi(1, roundi(float(group["size"]) * growth_rate))
-
-			var literacy_gain := 0.01
-			match group["profession"]:
-				"Clergy":
-					literacy_gain = 0.08
-				"Craftsmen":
-					literacy_gain = 0.04
-				"Aristocrats":
-					literacy_gain = 0.03
-			group["literacy"] = minf(99.9, group["literacy"] + literacy_gain)
-			group["militancy"] = clampf(
-				group["militancy"] + rng.randf_range(-0.02, 0.03),
-				0.0,
-				10.0
-			)
-			province_population += group["size"]
-
-		cell["population"] = province_population
-		cells[cell_index] = cell
-		population_totals[cell["country"]] += province_population
-
-	for country_index in range(countries.size()):
-		countries[country_index]["population"] = population_totals[country_index]
 
 
 func _generate_population_groups(total_population: int, majority_culture: String) -> Array[Dictionary]:
