@@ -1,6 +1,6 @@
 extends Node2D
 
-const BASE_MAP_ORIGIN := Vector2(24, 126)
+const BASE_MAP_ORIGIN := Vector2(24, 160)
 const BASE_CELL_SIZE := 36
 const MAP_WIDTH := 26
 const MAP_HEIGHT := 16
@@ -70,6 +70,7 @@ var map_scale := 1.0
 var map_mode := "Political"
 const CAMPAIGN_CONQUEST_GOAL := 3
 var campaign_result := "active"
+const CAMPAIGN_TAB_NAMES := ["Province", "Population", "Nations", "Economy", "Warfare"]
 
 var ui_root: Control
 var header_panel: PanelContainer
@@ -78,8 +79,10 @@ var date_label: Label
 var speed_status_label: Label
 var nation_status_label: Label
 var map_heading_label: Label
-var map_mode_bar: HBoxContainer
-var map_mode_buttons: Array[Button] = []
+var map_mode_bar: OptionButton
+var campaign_navigation: HBoxContainer
+var campaign_navigation_buttons: Array[Button] = []
+var campaign_navigation_group: ButtonGroup
 var sidebar_panel: PanelContainer
 var hint_label: Label
 var seed_label: Label
@@ -148,25 +151,30 @@ func _build_interface() -> void:
 	layer.add_child(ui_root)
 
 	header_panel = PanelContainer.new()
+	header_panel.add_theme_stylebox_override("panel", _make_ui_style(
+		Color("#162630"), Color("#ae9157"), 1, 3, 10
+	))
 	ui_root.add_child(header_panel)
 
 	header_row_control = HBoxContainer.new()
-	header_row_control.add_theme_constant_override("separation", 12)
+	header_row_control.add_theme_constant_override("separation", 10)
 	header_panel.add_child(header_row_control)
 
 	title_label = Label.new()
-	title_label.text = "THE CAMPAIGN"
-	title_label.add_theme_font_size_override("font_size", 23)
+	title_label.text = "NEW WORLD"
+	title_label.add_theme_font_size_override("font_size", 21)
 	title_label.add_theme_color_override("font_color", Color("#e6d4ad"))
 	header_row_control.add_child(title_label)
 
 	subtitle_label = Label.new()
-	subtitle_label.text = "Political world map"
+	subtitle_label.text = "A GRAND STRATEGY CAMPAIGN"
+	subtitle_label.add_theme_font_size_override("font_size", 11)
 	subtitle_label.add_theme_color_override("font_color", Color("#aab8c2"))
 	header_row_control.add_child(subtitle_label)
 
 	nation_status_label = Label.new()
 	nation_status_label.add_theme_color_override("font_color", Color("#d2b778"))
+	nation_status_label.add_theme_font_size_override("font_size", 13)
 	header_row_control.add_child(nation_status_label)
 
 	var spacer := Control.new()
@@ -174,7 +182,7 @@ func _build_interface() -> void:
 	header_row_control.add_child(spacer)
 
 	date_label = Label.new()
-	date_label.add_theme_font_size_override("font_size", 18)
+	date_label.add_theme_font_size_override("font_size", 17)
 	header_row_control.add_child(date_label)
 
 	speed_status_label = Label.new()
@@ -204,23 +212,40 @@ func _build_interface() -> void:
 		header_row_control.add_child(speed_button)
 		speed_buttons.append(speed_button)
 
+	campaign_navigation = HBoxContainer.new()
+	campaign_navigation.add_theme_constant_override("separation", 4)
+	ui_root.add_child(campaign_navigation)
+	campaign_navigation_group = ButtonGroup.new()
+	campaign_navigation_group.allow_unpress = false
+	for tab_name in CAMPAIGN_TAB_NAMES:
+		var nav_button := Button.new()
+		nav_button.text = tab_name.to_upper()
+		nav_button.toggle_mode = true
+		nav_button.button_group = campaign_navigation_group
+		nav_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		nav_button.pressed.connect(_select_campaign_tab.bind(campaign_navigation_buttons.size()))
+		campaign_navigation.add_child(nav_button)
+		campaign_navigation_buttons.append(nav_button)
+
 	map_heading_label = Label.new()
-	map_heading_label.text = "POLITICAL MAP"
+	map_heading_label.text = "WORLD MAP"
 	map_heading_label.add_theme_color_override("font_color", Color("#c6a664"))
+	map_heading_label.add_theme_font_size_override("font_size", 13)
 	ui_root.add_child(map_heading_label)
 
-	map_mode_bar = HBoxContainer.new()
-	map_mode_bar.add_theme_constant_override("separation", 3)
+	map_mode_bar = OptionButton.new()
+	map_mode_bar.custom_minimum_size = Vector2(138, 30)
+	map_mode_bar.add_item("Political map", 0)
+	map_mode_bar.add_item("Terrain map", 1)
+	map_mode_bar.add_item("Industry map", 2)
+	map_mode_bar.add_item("War map", 3)
+	map_mode_bar.item_selected.connect(_on_map_mode_selected)
 	ui_root.add_child(map_mode_bar)
-	for mode in ["Political", "Terrain", "Industry", "War"]:
-		var mode_button := Button.new()
-		mode_button.text = mode
-		mode_button.toggle_mode = true
-		mode_button.pressed.connect(_set_map_mode.bind(mode))
-		map_mode_bar.add_child(mode_button)
-		map_mode_buttons.append(mode_button)
 
 	sidebar_panel = PanelContainer.new()
+	sidebar_panel.add_theme_stylebox_override("panel", _make_ui_style(
+		Color("#1b2b34"), Color("#a18754"), 1, 3, 8
+	))
 	ui_root.add_child(sidebar_panel)
 
 	var sidebar_scroll := ScrollContainer.new()
@@ -236,6 +261,7 @@ func _build_interface() -> void:
 	sidebar_scroll.add_child(sidebar_stack)
 
 	campaign_tabs = TabContainer.new()
+	campaign_tabs.tabs_visible = false
 	campaign_tabs.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	campaign_tabs.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	sidebar_stack.add_child(campaign_tabs)
@@ -299,6 +325,11 @@ func _build_interface() -> void:
 	population_content.add_theme_constant_override("separation", 8)
 	population_page.add_child(population_content)
 
+	var population_heading := Label.new()
+	population_heading.text = "POPULATION REGISTER"
+	population_heading.add_theme_color_override("font_color", Color("#c6a664"))
+	population_content.add_child(population_heading)
+
 	population_province_label = Label.new()
 	population_province_label.add_theme_color_override("font_color", Color("#c6a664"))
 	population_content.add_child(population_province_label)
@@ -327,6 +358,11 @@ func _build_interface() -> void:
 	civilizations_page.add_theme_constant_override("separation", 8)
 	campaign_tabs.add_child(civilizations_page)
 
+	var nations_heading := Label.new()
+	nations_heading.text = "NATIONS OF THE WORLD"
+	nations_heading.add_theme_color_override("font_color", Color("#c6a664"))
+	civilizations_page.add_child(nations_heading)
+
 	civilization_count_label = Label.new()
 	civilization_count_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	civilization_count_label.add_theme_color_override("font_color", Color("#c6a664"))
@@ -345,6 +381,11 @@ func _build_interface() -> void:
 	economy_content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	economy_content.add_theme_constant_override("separation", 6)
 	economy_page.add_child(economy_content)
+
+	var economy_heading := Label.new()
+	economy_heading.text = "NATIONAL ECONOMY"
+	economy_heading.add_theme_color_override("font_color", Color("#c6a664"))
+	economy_content.add_child(economy_heading)
 
 	economy_summary_label = Label.new()
 	economy_summary_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -454,6 +495,8 @@ func _build_interface() -> void:
 	_build_population_ledger(ui_root)
 	_update_speed_controls()
 	_set_map_mode(map_mode)
+	campaign_tabs.tab_changed.connect(_on_campaign_tab_changed)
+	_on_campaign_tab_changed(campaign_tabs.current_tab)
 
 
 func _add_tax_control(parent: VBoxContainer, stratum: String) -> void:
@@ -491,12 +534,15 @@ func _layout_interface() -> void:
 func _apply_interface_layout(viewport_size: Vector2) -> void:
 	var margin := clampf(viewport_size.x * 0.02, 12.0, 24.0)
 	var map_gap := clampf(viewport_size.x * 0.016, 12.0, 20.0)
-	var header_top := clampf(viewport_size.y * 0.025, 12.0, 20.0)
-	var header_height := clampf(viewport_size.y * 0.0975, 60.0, 78.0)
+	var header_top := clampf(viewport_size.y * 0.018, 8.0, 16.0)
+	var header_height := clampf(viewport_size.y * 0.085, 54.0, 68.0)
 	header_panel.position = Vector2(margin, header_top)
 
-	var map_top := header_top + header_height + maxf(14.0, viewport_size.y * 0.035)
-	var sidebar_target_width := clampf(viewport_size.x * 0.215, 190.0, 276.0)
+	var navigation_top := header_top + header_height + 7.0
+	campaign_navigation.position = Vector2(margin, navigation_top)
+	campaign_navigation.size = Vector2(viewport_size.x - margin * 2.0, 36.0)
+	var map_top := navigation_top + 36.0 + clampf(viewport_size.y * 0.07, 32.0, 48.0)
+	var sidebar_target_width := clampf(viewport_size.x * 0.265, 220.0, 352.0)
 	var sidebar_width := maxf(sidebar_target_width, sidebar_panel.get_combined_minimum_size().x)
 	var map_available_width := maxf(
 		1.0,
@@ -525,19 +571,30 @@ func _apply_interface_layout(viewport_size: Vector2) -> void:
 		maxf(1.0, viewport_size.y - map_top - sidebar_bottom_margin)
 	)
 
-	var compact_layout := viewport_size.x < 1180.0
+	var compact_layout := viewport_size.x < 1050.0
+	var narrow_layout := viewport_size.x < 700.0
 	subtitle_label.visible = viewport_size.x >= 1180.0
 	nation_status_label.visible = viewport_size.x >= 1180.0
 	header_row_control.add_theme_constant_override("separation", 4 if compact_layout else 12)
 	date_label.add_theme_font_size_override("font_size", 18 if not compact_layout else 14)
 	speed_status_label.add_theme_font_size_override("font_size", 15 if not compact_layout else 12)
 	title_label.add_theme_font_size_override("font_size", 18 if compact_layout else 23)
-	pause_button.custom_minimum_size.x = 58.0 if compact_layout else 0.0
+	pause_button.text = "||" if narrow_layout else "Pause"
+	pause_button.custom_minimum_size.x = 34.0 if narrow_layout else (58.0 if compact_layout else 0.0)
 	for speed_button in speed_buttons:
-		speed_button.custom_minimum_size.x = 36.0 if compact_layout else 0.0
+		speed_button.custom_minimum_size.x = 30.0 if narrow_layout else (36.0 if compact_layout else 0.0)
 		speed_button.add_theme_font_size_override("font_size", 13 if compact_layout else 15)
 	header_panel.size = Vector2(viewport_size.x - margin * 2.0, header_height)
-	map_mode_bar.position = Vector2(margin + 118.0, map_top - 34.0)
+	map_mode_bar.position = Vector2(margin + 108.0, map_top - 34.0)
+	map_mode_bar.size = Vector2(138.0, 30.0)
+	map_heading_label.position = Vector2(margin, map_top - 28.0)
+	var narrow_tab_names := ["PROV", "POPS", "NATIONS", "ECON", "WAR"]
+	for index in range(campaign_navigation_buttons.size()):
+		var nav_button := campaign_navigation_buttons[index]
+		nav_button.text = narrow_tab_names[index] if narrow_layout else [
+			"PROVINCE", "POPULATION", "NATIONS", "ECONOMY", "WARFARE"
+		][index]
+		nav_button.add_theme_font_size_override("font_size", 11 if narrow_layout else 13)
 
 	hint_label.text = (
 		"Select province | War tab to mobilize, march, and fight | Space: pause | 1-5: speed"
@@ -1078,10 +1135,25 @@ func _build_industry(building: String) -> void:
 
 func _set_map_mode(mode: String) -> void:
 	map_mode = mode
-	map_heading_label.text = "%s MAP" % mode.to_upper()
-	for button in map_mode_buttons:
-		button.button_pressed = button.text == mode
+	map_heading_label.text = "POLITICAL MAP" if mode == "Political" else "%s MAP" % mode.to_upper()
+	var modes := ["Political", "Terrain", "Industry", "War"]
+	map_mode_bar.select(modes.find(mode))
 	queue_redraw()
+
+
+func _on_map_mode_selected(index: int) -> void:
+	var modes := ["Political", "Terrain", "Industry", "War"]
+	if index >= 0 and index < modes.size():
+		_set_map_mode(modes[index])
+
+
+func _select_campaign_tab(tab_index: int) -> void:
+	campaign_tabs.current_tab = clampi(tab_index, 0, campaign_tabs.get_tab_count() - 1)
+
+
+func _on_campaign_tab_changed(tab_index: int) -> void:
+	for index in range(campaign_navigation_buttons.size()):
+		campaign_navigation_buttons[index].button_pressed = index == tab_index
 
 
 func _refresh_warfare_panel() -> void:
@@ -1568,28 +1640,58 @@ func _format_population(value: int) -> String:
 func _create_ui_theme() -> Theme:
 	var theme := Theme.new()
 	theme.default_font_size = 15
-	theme.set_color("font_color", "Label", Color("#dfd5c1"))
+	theme.set_color("font_color", "Label", Color("#e0d4bd"))
+	theme.set_color("font_color", "ItemList", Color("#d8cbb1"))
+	theme.set_color("font_selected_color", "ItemList", Color("#fff1d1"))
+	theme.set_color("font_hovered_color", "ItemList", Color("#f0dfbb"))
 	theme.set_color("font_color", "Button", Color("#e5d7ba"))
 	theme.set_color("font_hover_color", "Button", Color("#fff0cf"))
 	theme.set_color("font_pressed_color", "Button", Color("#f5e1b4"))
 	theme.set_color("font_disabled_color", "Button", Color("#827d72"))
 	theme.set_stylebox("panel", "PanelContainer", _make_ui_style(
-		Color("#1b2c37"), Color("#927644"), 1, 7, 13
+		Color("#182832"), Color("#9b8150"), 1, 3, 10
 	))
 	theme.set_stylebox("normal", "Button", _make_ui_style(
-		Color("#293d48"), Color("#806b49"), 1, 4, 8
+		Color("#263944"), Color("#5d5948"), 1, 2, 8
 	))
 	theme.set_stylebox("hover", "Button", _make_ui_style(
-		Color("#3b4c4e"), Color("#c3a05f"), 1, 4, 8
+		Color("#3d4a47"), Color("#c3a05f"), 1, 2, 8
 	))
 	theme.set_stylebox("pressed", "Button", _make_ui_style(
-		Color("#665536"), Color("#d0b170"), 1, 4, 8
+		Color("#756039"), Color("#e0c47e"), 1, 2, 8
 	))
 	theme.set_stylebox("disabled", "Button", _make_ui_style(
-		Color("#26343a"), Color("#5b574c"), 1, 4, 8
+		Color("#202d32"), Color("#4c4c43"), 1, 2, 8
 	))
 	theme.set_stylebox("focus", "Button", _make_ui_style(
-		Color(0, 0, 0, 0), Color("#d0b170"), 1, 4, 8
+		Color(0, 0, 0, 0), Color("#d0b170"), 1, 2, 8
+	))
+	theme.set_stylebox("panel", "ItemList", _make_ui_style(
+		Color("#111f27"), Color("#47534e"), 1, 2, 4
+	))
+	theme.set_stylebox("focus", "ItemList", _make_ui_style(
+		Color(0, 0, 0, 0), Color("#bd9d5a"), 1, 2, 3
+	))
+	theme.set_stylebox("panel", "Tree", _make_ui_style(
+		Color("#111f27"), Color("#47534e"), 1, 2, 4
+	))
+	theme.set_stylebox("panel", "RichTextLabel", _make_ui_style(
+		Color("#111f27"), Color("#47534e"), 1, 2, 5
+	))
+	theme.set_stylebox("tab_selected", "TabContainer", _make_ui_style(
+		Color("#263b43"), Color("#d0b170"), 1, 2, 10
+	))
+	theme.set_stylebox("tab_unselected", "TabContainer", _make_ui_style(
+		Color("#1a2931"), Color("#685c43"), 1, 2, 10
+	))
+	theme.set_stylebox("tab_hovered", "TabContainer", _make_ui_style(
+		Color("#344342"), Color("#b89b60"), 1, 2, 10
+	))
+	theme.set_stylebox("tab_disabled", "TabContainer", _make_ui_style(
+		Color("#1a2529"), Color("#403d34"), 1, 2, 10
+	))
+	theme.set_stylebox("panel", "TabContainer", _make_ui_style(
+		Color("#182832"), Color("#8e764c"), 1, 3, 8
 	))
 	var separator := StyleBoxLine.new()
 	separator.color = Color("#685a43")
