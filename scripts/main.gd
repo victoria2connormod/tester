@@ -23,6 +23,11 @@ const COUNTRY_COLORS := [
 	Color("#ba7950"), Color("#8f5f69")
 ]
 const TERRAIN_NAMES := ["Plains", "Forest", "Highlands"]
+const TERRAIN_COLORS := [
+	Color("#b59a62"),
+	Color("#527458"),
+	Color("#8d8174")
+]
 const TERRAIN_RESOURCES := {
 	0: ["Grain", "Livestock", "Coal"],
 	1: ["Timber", "Furs", "Iron"],
@@ -43,6 +48,7 @@ const SPEED_DAYS_PER_SECOND := [0.0, 1.0, 2.0, 4.0, 8.0, 16.0]
 
 var rng := RandomNumberGenerator.new()
 var economy := EconomySimulator.new()
+var military := MilitarySimulator.new()
 var cells: Array[Dictionary] = []
 var countries: Array[Dictionary] = []
 var selected_cell := Vector2i(-1, -1)
@@ -61,6 +67,9 @@ var ledger_sort_ascending := false
 var map_origin := BASE_MAP_ORIGIN
 var cell_size := float(BASE_CELL_SIZE)
 var map_scale := 1.0
+var map_mode := "Political"
+const CAMPAIGN_CONQUEST_GOAL := 3
+var campaign_result := "active"
 
 var ui_root: Control
 var header_panel: PanelContainer
@@ -69,6 +78,8 @@ var date_label: Label
 var speed_status_label: Label
 var nation_status_label: Label
 var map_heading_label: Label
+var map_mode_bar: HBoxContainer
+var map_mode_buttons: Array[Button] = []
 var sidebar_panel: PanelContainer
 var hint_label: Label
 var seed_label: Label
@@ -95,6 +106,14 @@ var tax_rate_labels: Dictionary = {}
 var building_summary_label: Label
 var building_feedback_label: Label
 var development_buttons: Dictionary = {}
+var campaign_goal_label: Label
+var warfare_summary_label: Label
+var warfare_feedback_label: Label
+var warfare_mobilize_button: Button
+var warfare_declare_button: Button
+var warfare_move_button: Button
+var warfare_attack_button: Button
+var warfare_peace_button: Button
 var pause_button: Button
 var speed_buttons: Array[Button] = []
 var speed_button_group: ButtonGroup
@@ -188,6 +207,17 @@ func _build_interface() -> void:
 	map_heading_label.text = "POLITICAL MAP"
 	map_heading_label.add_theme_color_override("font_color", Color("#c6a664"))
 	ui_root.add_child(map_heading_label)
+
+	map_mode_bar = HBoxContainer.new()
+	map_mode_bar.add_theme_constant_override("separation", 3)
+	ui_root.add_child(map_mode_bar)
+	for mode in ["Political", "Terrain", "Industry", "War"]:
+		var mode_button := Button.new()
+		mode_button.text = mode
+		mode_button.toggle_mode = true
+		mode_button.pressed.connect(_set_map_mode.bind(mode))
+		map_mode_bar.add_child(mode_button)
+		map_mode_buttons.append(mode_button)
 
 	sidebar_panel = PanelContainer.new()
 	ui_root.add_child(sidebar_panel)
@@ -324,6 +354,56 @@ func _build_interface() -> void:
 	market_list.add_theme_font_size_override("font_size", 12)
 	economy_page.add_child(market_list)
 
+	var warfare_page := ScrollContainer.new()
+	warfare_page.name = "War"
+	campaign_tabs.add_child(warfare_page)
+	var warfare_content := VBoxContainer.new()
+	warfare_content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	warfare_content.add_theme_constant_override("separation", 8)
+	warfare_page.add_child(warfare_content)
+
+	var warfare_heading := Label.new()
+	warfare_heading.text = "ARMY AND FOREIGN POLICY"
+	warfare_heading.add_theme_color_override("font_color", Color("#c6a664"))
+	warfare_content.add_child(warfare_heading)
+
+	warfare_summary_label = Label.new()
+	warfare_summary_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	warfare_content.add_child(warfare_summary_label)
+
+	warfare_mobilize_button = Button.new()
+	warfare_mobilize_button.tooltip_text = "Recruit or release reserve manpower."
+	warfare_mobilize_button.pressed.connect(_toggle_mobilization)
+	warfare_content.add_child(warfare_mobilize_button)
+
+	warfare_declare_button = Button.new()
+	warfare_declare_button.text = "Declare War"
+	warfare_declare_button.tooltip_text = "Declare war on the selected neighboring country."
+	warfare_declare_button.pressed.connect(_declare_war_on_selected)
+	warfare_content.add_child(warfare_declare_button)
+
+	warfare_move_button = Button.new()
+	warfare_move_button.text = "March Army Here"
+	warfare_move_button.tooltip_text = "Move one province through friendly territory."
+	warfare_move_button.pressed.connect(_march_army_to_selected)
+	warfare_content.add_child(warfare_move_button)
+
+	warfare_attack_button = Button.new()
+	warfare_attack_button.text = "Attack Selected Province"
+	warfare_attack_button.tooltip_text = "Order an attack on the adjacent enemy province."
+	warfare_attack_button.pressed.connect(_attack_selected_province)
+	warfare_content.add_child(warfare_attack_button)
+
+	warfare_peace_button = Button.new()
+	warfare_peace_button.text = "Offer White Peace"
+	warfare_peace_button.pressed.connect(_offer_white_peace)
+	warfare_content.add_child(warfare_peace_button)
+
+	warfare_feedback_label = Label.new()
+	warfare_feedback_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	warfare_feedback_label.add_theme_color_override("font_color", Color("#c9c0ad"))
+	warfare_content.add_child(warfare_feedback_label)
+
 	var world_footer := HBoxContainer.new()
 	world_footer.add_theme_constant_override("separation", 8)
 	sidebar_stack.add_child(world_footer)
@@ -339,11 +419,17 @@ func _build_interface() -> void:
 	regenerate_button.pressed.connect(_generate_world)
 	world_footer.add_child(regenerate_button)
 
+	campaign_goal_label = Label.new()
+	campaign_goal_label.add_theme_color_override("font_color", Color("#d2b778"))
+	campaign_goal_label.add_theme_font_size_override("font_size", 12)
+	sidebar_stack.add_child(campaign_goal_label)
+
 	hint_label = Label.new()
 	hint_label.add_theme_color_override("font_color", Color("#82919c"))
 	ui_root.add_child(hint_label)
 	_build_population_ledger(ui_root)
 	_update_speed_controls()
+	_set_map_mode(map_mode)
 
 
 func _add_tax_control(parent: VBoxContainer, stratum: String) -> void:
@@ -410,7 +496,7 @@ func _apply_interface_layout(viewport_size: Vector2) -> void:
 	var compact_layout := viewport_size.x < 1180.0
 	subtitle_label.visible = viewport_size.x >= 1180.0
 	nation_status_label.visible = viewport_size.x >= 1180.0
-	header_row_control.add_theme_constant_override("separation", 6 if compact_layout else 12)
+	header_row_control.add_theme_constant_override("separation", 4 if compact_layout else 12)
 	date_label.add_theme_font_size_override("font_size", 18 if not compact_layout else 14)
 	speed_status_label.add_theme_font_size_override("font_size", 15 if not compact_layout else 12)
 	title_label.add_theme_font_size_override("font_size", 18 if compact_layout else 23)
@@ -419,11 +505,12 @@ func _apply_interface_layout(viewport_size: Vector2) -> void:
 		speed_button.custom_minimum_size.x = 36.0 if compact_layout else 0.0
 		speed_button.add_theme_font_size_override("font_size", 13 if compact_layout else 15)
 	header_panel.size = Vector2(viewport_size.x - margin * 2.0, header_height)
+	map_mode_bar.position = Vector2(margin + 118.0, map_top - 34.0)
 
 	hint_label.text = (
-		"Select province | Pops: census ledger | Space: pause | 1-5: speed"
+		"Select province | War tab to mobilize, march, and fight | Space: pause | 1-5: speed"
 		if not compact_layout
-		else "Space: pause | 1-5: speed | Open Pops for the census ledger"
+		else "War tab: mobilize and fight | Space: pause | 1-5: speed"
 	)
 	hint_label.position = Vector2(margin, viewport_size.y - 42.0)
 	hint_label.add_theme_font_size_override("font_size", 13 if not compact_layout else 11)
@@ -502,6 +589,7 @@ func _generate_world() -> void:
 	year = 1836
 	day_progress = 0.0
 	selected_cell = Vector2i(-1, -1)
+	campaign_result = "active"
 	cells.clear()
 	countries.clear()
 
@@ -601,6 +689,7 @@ func _generate_world() -> void:
 		countries[nearest_country]["provinces"] += 1
 		countries[nearest_country]["population"] += cell["population"]
 
+	military.reset(cells, countries, MAP_WIDTH)
 	economy.reset(cells, countries, rng)
 	_update_interface()
 	queue_redraw()
@@ -628,11 +717,26 @@ func _draw() -> void:
 				continue
 
 			var color: Color = countries[cell["country"]]["color"]
-			match cell["terrain"]:
-				1:
-					color = color.darkened(0.16)
-				2:
-					color = color.lightened(0.17)
+			match map_mode:
+				"Terrain":
+					color = TERRAIN_COLORS[cell["terrain"]]
+				"Industry":
+					var buildings: Dictionary = cell["buildings"]
+					var industry_level := 0
+					for level in buildings.values():
+						industry_level += int(level)
+					color = Color("#28313a").lerp(Color("#bba15d"), minf(1.0, industry_level / 4.0))
+				"War":
+					if military.enemy_for(cell["country"]) >= 0:
+						color = color.lerp(Color("#a7473d"), 0.35)
+					else:
+						color = color.darkened(0.12)
+				_:
+					match cell["terrain"]:
+						1:
+							color = color.darkened(0.16)
+						2:
+							color = color.lightened(0.17)
 			draw_rect(rect, color)
 
 			var cell_position := Vector2i(x, y)
@@ -647,6 +751,22 @@ func _draw() -> void:
 		var capital_center := center + Vector2(cell_size / 2.0, cell_size / 2.0)
 		draw_circle(capital_center, 6.0 * map_scale, Color("#202b2d"))
 		draw_circle(capital_center, 3.0 * map_scale, Color("#f0d18a"))
+		if country["army_size"] > 0:
+			var army_index: int = country["army_location"]
+			var army_position := Vector2i(army_index % MAP_WIDTH, army_index / MAP_WIDTH)
+			var army_center := map_origin + Vector2(
+				army_position.x * cell_size + cell_size * 0.72,
+				army_position.y * cell_size + cell_size * 0.72
+			)
+			draw_circle(army_center, 5.2 * map_scale, Color("#162027"))
+			draw_circle(army_center, 3.7 * map_scale, Color("#e3c36d"))
+			if country["army_target"] >= 0:
+				var target_position := Vector2i(country["army_target"] % MAP_WIDTH, country["army_target"] / MAP_WIDTH)
+				var target_rect := Rect2(
+					map_origin + Vector2(target_position.x * cell_size, target_position.y * cell_size),
+					Vector2(cell_size - map_scale, cell_size - map_scale)
+				)
+				draw_rect(target_rect, Color("#e05f50"), false, 2.0 * map_scale)
 
 
 func _draw_province_edges(x: int, y: int, rect: Rect2) -> void:
@@ -736,8 +856,19 @@ func _advance_day() -> void:
 			month = 1
 			year += 1
 	if month_changed:
-		economy.advance_month(cells, countries, rng)
+		military.advance_month(cells, countries, rng, MAP_WIDTH)
+		economy.advance_month(cells, countries, rng, military.economic_profiles(countries))
+		if countries[player_country_index]["campaign_conquests"] >= CAMPAIGN_CONQUEST_GOAL:
+			campaign_result = "won"
+			game_speed = 0
+			_update_speed_controls()
+		elif year >= 1846 and campaign_result == "active":
+			campaign_result = "lost"
+			game_speed = 0
+			_update_speed_controls()
 	_update_interface(month_changed)
+	if month_changed:
+		queue_redraw()
 
 
 func _days_in_month(value: int, current_year: int) -> int:
@@ -761,10 +892,24 @@ func _update_interface(refresh_overviews: bool = true) -> void:
 	date_label.text = "%s %d, %d" % [_month_name(month), day, year]
 	seed_label.text = "Seed %d" % world_seed
 	var player_country: Dictionary = countries[player_country_index]
-	nation_status_label.text = "%s  |  Pop. %s" % [
+	nation_status_label.text = "%s  %s  Pop %s  Army %s" % [
 		player_country["name"],
-		_format_population(player_country["population"])
+		economy.format_money(player_country["treasury"]),
+		_format_population(player_country["population"]),
+		_format_population(player_country["army_size"])
 	]
+	var conquest_count: int = player_country["campaign_conquests"]
+	match campaign_result:
+		"won":
+			campaign_goal_label.text = "CAMPAIGN VICTORY - %d foreign provinces taken" % conquest_count
+		"lost":
+			campaign_goal_label.text = "CAMPAIGN ENDED - objective not met by 1846"
+		_:
+			campaign_goal_label.text = "WAR GOAL: capture %d foreign provinces by 1846 (%d/%d)" % [
+				CAMPAIGN_CONQUEST_GOAL,
+				conquest_count,
+				CAMPAIGN_CONQUEST_GOAL
+			]
 
 	if selected_cell.x < 0:
 		province_title.text = "No province selected"
@@ -774,6 +919,7 @@ func _update_interface(refresh_overviews: bool = true) -> void:
 			_refresh_civilization_panel()
 			_refresh_economy_panel()
 			_update_development_controls()
+			_refresh_warfare_panel()
 		return
 
 	var cell: Dictionary = cells[_cell_index(selected_cell.x, selected_cell.y)]
@@ -788,11 +934,14 @@ func _update_interface(refresh_overviews: bool = true) -> void:
 		_format_population(cell["population"]),
 		"\n".join(resource_lines)
 	]
+	if country["army_location"] == _cell_index(selected_cell.x, selected_cell.y):
+		province_details.text += "\n\nArmy stationed: %s troops" % _format_population(country["army_size"])
 	if refresh_overviews:
 		_refresh_population_panel()
 		_refresh_civilization_panel()
 		_refresh_economy_panel()
 		_update_development_controls()
+		_refresh_warfare_panel()
 
 
 func _refresh_economy_panel() -> void:
@@ -801,12 +950,13 @@ func _refresh_economy_panel() -> void:
 
 	var country: Dictionary = countries[player_country_index]
 	var budget: Dictionary = country["last_budget"]
-	economy_summary_label.text = "%s Treasury: %s\nTaxes %s  |  Administration %s  |  Education %s\nConstruction %s  |  Last net balance %s" % [
+	economy_summary_label.text = "%s Treasury: %s\nTaxes %s  |  Administration %s  |  Education %s\nMilitary %s  |  Construction %s\nLast net balance %s" % [
 		country["name"],
 		economy.format_money(country["treasury"]),
 		economy.format_money(budget["taxes"]),
 		economy.format_money(budget["administration"]),
 		economy.format_money(budget["education"]),
+		economy.format_money(budget["military"]),
 		economy.format_money(budget["construction"]),
 		economy.format_money(budget["balance"])
 	]
@@ -889,6 +1039,156 @@ func _build_industry(building: String) -> void:
 
 	var result: Dictionary = economy.build(cell, countries[player_country_index], building)
 	building_feedback_label.text = result["message"]
+	_update_interface()
+	queue_redraw()
+
+
+func _set_map_mode(mode: String) -> void:
+	map_mode = mode
+	map_heading_label.text = "%s MAP" % mode.to_upper()
+	for button in map_mode_buttons:
+		button.button_pressed = button.text == mode
+	queue_redraw()
+
+
+func _refresh_warfare_panel() -> void:
+	if countries.is_empty():
+		return
+
+	var player: Dictionary = countries[player_country_index]
+	var army_location: int = player["army_location"]
+	var location_name: String = cells[army_location]["name"] if army_location >= 0 else "unavailable"
+	var enemy_index: int = military.enemy_for(player_country_index)
+	var status := "At peace"
+	var war_score := 0
+	if enemy_index >= 0:
+		status = "At war with %s" % countries[enemy_index]["name"]
+		for war in military.wars:
+			var involves_player: bool = (
+				war["attacker"] == player_country_index and war["defender"] == enemy_index
+			) or (
+				war["defender"] == player_country_index and war["attacker"] == enemy_index
+			)
+			if involves_player:
+				status += "  |  %d months" % war["months"]
+				war_score = war["attacker_score"]
+				if war["defender"] == player_country_index:
+					war_score = -war_score
+				break
+
+	warfare_summary_label.text = "%s  |  War score: %d\nArmy: %s  |  Morale: %d%%  |  Stationed: %s\n%s  |  War exhaustion: %.1f\nMonthly casualties: %s" % [
+		status,
+		war_score,
+		_format_population(player["army_size"]),
+		roundi(player["army_morale"] * 100.0),
+		location_name,
+		"Reserves mobilized" if player["mobilized"] else "Regular army only",
+		player["war_exhaustion"],
+		_format_population(player["monthly_casualties"])
+	]
+	warfare_mobilize_button.text = "Demobilize Reserves" if player["mobilized"] else "Mobilize Reserves"
+	warfare_mobilize_button.disabled = not player["mobilized"] and not military.can_mobilize(player)
+	warfare_peace_button.disabled = enemy_index < 0
+
+	var selected_index := -1
+	if selected_cell.x >= 0:
+		selected_index = _cell_index(selected_cell.x, selected_cell.y)
+	var selected_owner := -1
+	if selected_index >= 0:
+		selected_owner = cells[selected_index]["country"]
+	var target_name := "selected nation"
+	if selected_owner >= 0 and selected_owner != player_country_index:
+		target_name = countries[selected_owner]["name"]
+	warfare_declare_button.tooltip_text = "Declare war on %s if it shares a land border." % target_name
+	warfare_declare_button.disabled = not military.can_declare_war(
+		cells,
+		player_country_index,
+		selected_index,
+		MAP_WIDTH
+	)
+	warfare_move_button.disabled = selected_index < 0 or not military.can_move_army(
+		cells,
+		player,
+		selected_index,
+		MAP_WIDTH
+	)
+	warfare_attack_button.disabled = selected_index < 0 or not military.can_attack(
+		cells,
+		player,
+		selected_index,
+		MAP_WIDTH
+	)
+
+	var recent_events := PackedStringArray()
+	var start := maxi(0, military.last_events.size() - 3)
+	for event_index in range(start, military.last_events.size()):
+		recent_events.append(military.last_events[event_index])
+	if not recent_events.is_empty():
+		warfare_feedback_label.text = "\n".join(recent_events)
+	elif warfare_feedback_label.text.is_empty():
+		warfare_feedback_label.text = "Select a neighboring province to declare war, or move your army across friendly territory."
+
+
+func _toggle_mobilization() -> void:
+	var result: Dictionary
+	if countries[player_country_index]["mobilized"]:
+		result = military.demobilize(cells, countries, player_country_index)
+	else:
+		result = military.mobilize(cells, countries, player_country_index)
+	warfare_feedback_label.text = result["message"]
+	_update_interface()
+	queue_redraw()
+
+
+func _declare_war_on_selected() -> void:
+	if selected_cell.x < 0:
+		return
+	var result: Dictionary = military.declare_war(
+		cells,
+		countries,
+		player_country_index,
+		_cell_index(selected_cell.x, selected_cell.y),
+		MAP_WIDTH
+	)
+	warfare_feedback_label.text = result["message"]
+	_update_interface()
+	queue_redraw()
+
+
+func _march_army_to_selected() -> void:
+	if selected_cell.x < 0:
+		return
+	var result: Dictionary = military.move_army(
+		cells,
+		countries[player_country_index],
+		_cell_index(selected_cell.x, selected_cell.y),
+		MAP_WIDTH
+	)
+	warfare_feedback_label.text = result["message"]
+	_update_interface()
+	queue_redraw()
+
+
+func _attack_selected_province() -> void:
+	if selected_cell.x < 0:
+		return
+	var result: Dictionary = military.order_attack(
+		cells,
+		countries[player_country_index],
+		_cell_index(selected_cell.x, selected_cell.y),
+		MAP_WIDTH
+	)
+	warfare_feedback_label.text = result["message"]
+	_update_interface()
+	queue_redraw()
+
+
+func _offer_white_peace() -> void:
+	var enemy_index: int = military.enemy_for(player_country_index)
+	if enemy_index < 0:
+		return
+	var result: Dictionary = military.make_peace(player_country_index, enemy_index)
+	warfare_feedback_label.text = result["message"]
 	_update_interface()
 	queue_redraw()
 
@@ -1110,9 +1410,14 @@ func _refresh_civilization_panel() -> void:
 		country_details.add_text("● %s\n" % country["name"])
 		country_details.pop()
 		country_details.add_text("Culture: %s\n" % country["culture"])
-		country_details.add_text("Provinces: %d  |  Population: %s\n\n" % [
+		country_details.add_text("Provinces: %d  |  Population: %s\n" % [
 			country["provinces"],
 			_format_population(country["population"])
+		])
+		country_details.add_text("Army: %s  |  Treasury: %s%s\n\n" % [
+			_format_population(country["army_size"]),
+			economy.format_money(country["treasury"]),
+			"  |  At war" if military.enemy_for(country["index"]) >= 0 else ""
 		])
 
 

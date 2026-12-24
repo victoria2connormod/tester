@@ -70,10 +70,12 @@ func reset(cells: Array, countries: Array, rng: RandomNumberGenerator) -> void:
 		country["treasury"] = 350000.0
 		country["tax_rates"] = {"Poor": 0.10, "Middle": 0.15, "Rich": 0.20}
 		country["construction_this_month"] = 0.0
+		country["military_recruitment_cost"] = 0.0
 		country["last_budget"] = {
 			"taxes": 0.0,
 			"administration": 0.0,
 			"education": 0.0,
+			"military": 0.0,
 			"construction": 0.0,
 			"balance": 0.0
 		}
@@ -149,10 +151,16 @@ func build(cell: Dictionary, country: Dictionary, building: String) -> Dictionar
 	}
 
 
-func advance_month(cells: Array, countries: Array, rng: RandomNumberGenerator) -> void:
+func advance_month(
+	cells: Array,
+	countries: Array,
+	rng: RandomNumberGenerator,
+	military_profiles: Array[Dictionary] = []
+) -> void:
 	var supply := _new_good_totals()
 	var population_demand := _new_good_totals()
 	var industrial_demand := _new_good_totals()
+	var military_demand := _new_good_totals()
 	var inventory := _new_good_totals()
 
 	for cell in cells:
@@ -214,9 +222,14 @@ func advance_month(cells: Array, countries: Array, rng: RandomNumberGenerator) -
 			for good in needs:
 				population_demand[good] += needs[good] * group["size"]
 
+	for profile in military_profiles:
+		military_demand["Grain"] += profile["grain"]
+		military_demand["Tools"] += profile["tools"]
+
 	var total_demand := _new_good_totals()
 	for good in GOODS:
 		total_demand[good] = population_demand[good] + industrial_demand[good]
+		total_demand[good] += military_demand[good]
 		var total_available: float = market[good]["stock"] + supply[good]
 		var availability_ratio := 1.0
 		if total_demand[good] > 0.0:
@@ -236,28 +249,50 @@ func advance_month(cells: Array, countries: Array, rng: RandomNumberGenerator) -
 		var population_fulfillment := 1.0
 		if population_demand[good] > 0.0:
 			population_fulfillment = minf(1.0, inventory[good] / population_demand[good])
+		var remaining_after_population := maxf(
+			0.0,
+			inventory[good] - population_demand[good] * population_fulfillment
+		)
+		var military_fulfillment := 1.0
+		if military_demand[good] > 0.0:
+			military_fulfillment = minf(1.0, remaining_after_population / military_demand[good])
 		market[good]["fulfillment"] = population_fulfillment
+		market[good]["military_fulfillment"] = military_fulfillment
 		market[good]["supply"] = supply[good]
 		market[good]["demand"] = total_demand[good]
 		market[good]["stock"] = maxf(
 			0.0,
-			inventory[good] - population_demand[good] * population_fulfillment
+			remaining_after_population - military_demand[good] * military_fulfillment
 		)
 		market[good]["availability"] = availability_ratio
 
-	_settle_population_and_governments(cells, countries, rng)
+	_settle_population_and_governments(cells, countries, rng, military_profiles)
 
 
-func _settle_population_and_governments(cells: Array, countries: Array, rng: RandomNumberGenerator) -> void:
+func _settle_population_and_governments(
+	cells: Array,
+	countries: Array,
+	rng: RandomNumberGenerator,
+	military_profiles: Array[Dictionary]
+) -> void:
 	var tax_revenue: Array[float] = []
 	var province_populations: Array[int] = []
 	var province_counts: Array[int] = []
 	var building_counts: Array[int] = []
+	var military_expenses: Array[float] = []
 	for country in countries:
 		tax_revenue.append(0.0)
 		province_populations.append(0)
 		province_counts.append(0)
 		building_counts.append(0)
+		military_expenses.append(0.0)
+
+	for country_index in range(mini(countries.size(), military_profiles.size())):
+		var profile: Dictionary = military_profiles[country_index]
+		var expense: float = profile["upkeep"] + profile["recruitment"]
+		expense += profile["grain"] * market["Grain"]["price"] * market["Grain"]["military_fulfillment"]
+		expense += profile["tools"] * market["Tools"]["price"] * market["Tools"]["military_fulfillment"]
+		military_expenses[country_index] = expense
 
 	for cell_index in range(cells.size()):
 		var cell: Dictionary = cells[cell_index]
@@ -315,6 +350,8 @@ func _settle_population_and_governments(cells: Array, countries: Array, rng: Ran
 				group["militancy"]
 				+ (65.0 - group["needs_satisfaction"]) * 0.008
 				+ (tax_rate - 0.15) * 0.15
+				+ float(countries[owner].get("war_exhaustion", 0.0)) * 0.008
+				+ (0.035 if countries[owner].get("mobilized", false) else 0.0)
 				+ rng.randf_range(-0.015, 0.015),
 				0.0,
 				10.0
@@ -330,17 +367,20 @@ func _settle_population_and_governments(cells: Array, countries: Array, rng: Ran
 		country["population"] = province_populations[country_index]
 		var administration := province_counts[country_index] * 250.0 + building_counts[country_index] * 400.0
 		var education := tax_revenue[country_index] * 0.08
-		var balance := tax_revenue[country_index] - administration - education
+		var military: float = military_expenses[country_index]
+		var balance := tax_revenue[country_index] - administration - education - military
 		var construction: float = country["construction_this_month"]
 		country["treasury"] += balance
 		country["last_budget"] = {
 			"taxes": tax_revenue[country_index],
 			"administration": administration,
 			"education": education,
+			"military": military,
 			"construction": construction,
 			"balance": balance - construction
 		}
 		country["construction_this_month"] = 0.0
+		country["military_recruitment_cost"] = 0.0
 
 
 func _consume_industry_inputs(inventory: Dictionary, demand: Dictionary, inputs: Dictionary) -> void:
